@@ -1,0 +1,6 @@
+{
+  "name": "Lumina",
+  "description": "Personal Gemini-style AI chat studio with Agent Mode prompt optimization and Hermes-style custom OpenAI-compatible & Kaggle Ngrok endpoint management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

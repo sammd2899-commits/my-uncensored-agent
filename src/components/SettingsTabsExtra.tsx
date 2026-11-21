@@ -1,0 +1,845 @@
+import { useState } from 'react';
+import {
+  Brain,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  Pencil,
+  Plus,
+  RotateCcw,
+  ShieldCheck,
+  SlidersHorizontal,
+  Terminal,
+  Trash2,
+  Wrench,
+} from 'lucide-react';
+import type {
+  AgentModeSettings,
+  MemoryItem,
+  SecuritySettings,
+  SlashCommand,
+  ToolId,
+  ToolSettings,
+} from '../types';
+import { DEFAULT_AGENT_SETTINGS } from '../utils/storage';
+import { TOOL_METADATA } from '../services/toolsEngine';
+import { generateSalt, hashPin, verifyPin } from '../utils/cryptoUtils';
+
+/* ======================== 1. MODEL PARAMETERS TAB ======================== */
+
+interface ModelParametersPanelProps {
+  agentSettings: AgentModeSettings;
+  onUpdateAgentSettings: (next: AgentModeSettings) => void;
+  onToast: (type: 'success' | 'error' | 'info', message: string) => void;
+}
+
+export function ModelParametersPanel({
+  agentSettings,
+  onUpdateAgentSettings,
+  onToast,
+}: ModelParametersPanelProps) {
+  const handleReset = () => {
+    onUpdateAgentSettings({
+      ...agentSettings,
+      temperature: DEFAULT_AGENT_SETTINGS.temperature,
+      topP: DEFAULT_AGENT_SETTINGS.topP,
+      maxTokens: DEFAULT_AGENT_SETTINGS.maxTokens,
+      repeatPenalty: DEFAULT_AGENT_SETTINGS.repeatPenalty,
+      enableThinking: DEFAULT_AGENT_SETTINGS.enableThinking,
+    });
+    onToast('info', 'Restored default model parameters.');
+  };
+
+  return (
+    <div className="space-y-5 max-w-2xl">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
+            <SlidersHorizontal className="w-4 h-4 text-[#4285F4]" />
+            <span>Model Parameters</span>
+          </h3>
+          <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+            Fine-tune sampling behavior, output token budget, and reasoning mode for your custom endpoints.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleReset}
+          className="h-9 px-3.5 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span>Reset Defaults</span>
+        </button>
+      </div>
+
+      <div className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/55 p-4 sm:p-5 space-y-5">
+        {/* Temperature */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <label htmlFor="param-temp" className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+              Temperature
+            </label>
+            <span className="font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6]">
+              {agentSettings.temperature.toFixed(2)}
+            </span>
+          </div>
+          <input
+            id="param-temp"
+            type="range"
+            min={0}
+            max={1.5}
+            step={0.05}
+            value={Math.min(1.5, agentSettings.temperature)}
+            onChange={(e) =>
+              onUpdateAgentSettings({ ...agentSettings, temperature: Number(e.target.value) })
+            }
+            className="w-full accent-[#1A73E8] cursor-pointer"
+          />
+          <p className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6]">
+            Lower values produce more deterministic answers; higher values increase creativity.
+          </p>
+        </div>
+
+        {/* Top-P */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <label htmlFor="param-top-p" className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+              Top-P (Nucleus Sampling)
+            </label>
+            <span className="font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6]">
+              {agentSettings.topP.toFixed(2)}
+            </span>
+          </div>
+          <input
+            id="param-top-p"
+            type="range"
+            min={0.1}
+            max={1.0}
+            step={0.05}
+            value={agentSettings.topP}
+            onChange={(e) =>
+              onUpdateAgentSettings({ ...agentSettings, topP: Number(e.target.value) })
+            }
+            className="w-full accent-[#1A73E8] cursor-pointer"
+          />
+        </div>
+
+        {/* Repeat Penalty */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <label htmlFor="param-repeat" className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+              Repeat Penalty
+            </label>
+            <span className="font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6]">
+              {agentSettings.repeatPenalty.toFixed(2)}
+            </span>
+          </div>
+          <input
+            id="param-repeat"
+            type="range"
+            min={1.0}
+            max={1.5}
+            step={0.05}
+            value={agentSettings.repeatPenalty}
+            onChange={(e) =>
+              onUpdateAgentSettings({ ...agentSettings, repeatPenalty: Number(e.target.value) })
+            }
+            className="w-full accent-[#1A73E8] cursor-pointer"
+          />
+        </div>
+
+        {/* Max Tokens */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <label htmlFor="param-max-tokens" className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+              Max Tokens
+            </label>
+            <span className="font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6]">
+              {agentSettings.maxTokens.toLocaleString()}
+            </span>
+          </div>
+          <input
+            type="range"
+            aria-label="Max Tokens slider"
+            min={256}
+            max={8192}
+            step={256}
+            value={Math.min(8192, Math.max(256, agentSettings.maxTokens))}
+            onChange={(e) =>
+              onUpdateAgentSettings({ ...agentSettings, maxTokens: Number(e.target.value) })
+            }
+            className="w-full accent-[#1A73E8] cursor-pointer"
+          />
+          <input
+            id="param-max-tokens"
+            type="number"
+            min={128}
+            max={131072}
+            step={128}
+            value={agentSettings.maxTokens}
+            onChange={(e) =>
+              onUpdateAgentSettings({
+                ...agentSettings,
+                maxTokens: Math.max(128, Number(e.target.value) || DEFAULT_AGENT_SETTINGS.maxTokens),
+              })
+            }
+            className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+          />
+          <p className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6]">
+            Generous default ({DEFAULT_AGENT_SETTINGS.maxTokens}) prevents replies from cutting off prematurely while still obeying explicit length instructions.
+          </p>
+        </div>
+
+        {/* Thinking Mode Toggle */}
+        <label className="flex items-center justify-between gap-4 p-3.5 rounded-2xl bg-white/80 dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] cursor-pointer">
+          <div className="flex items-center gap-3 min-w-0">
+            <Brain className="w-4 h-4 text-[#9B72CB] shrink-0" />
+            <div>
+              <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                Thinking Mode
+              </div>
+              <div className="text-[11px] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
+                chat_template_kwargs.enable_thinking: {agentSettings.enableThinking ? 'true' : 'false'}
+              </div>
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={agentSettings.enableThinking}
+            onChange={(e) =>
+              onUpdateAgentSettings({ ...agentSettings, enableThinking: e.target.checked })
+            }
+            aria-label="Toggle Thinking Mode"
+            className="w-4 h-4 accent-[#9B72CB] cursor-pointer"
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/* ======================== 2. MEMORY & CONTEXT TAB ======================== */
+
+interface MemoryPanelProps {
+  memories: MemoryItem[];
+  autoSaveMemories: boolean;
+  onToggleAutoSave: (enabled: boolean) => void;
+  onAddMemory: (content: string, category: string) => void;
+  onUpdateMemory: (memory: MemoryItem) => void;
+  onDeleteMemory: (id: string) => void;
+}
+
+export function MemoryPanel({
+  memories,
+  autoSaveMemories,
+  onToggleAutoSave,
+  onAddMemory,
+  onUpdateMemory,
+  onDeleteMemory,
+}: MemoryPanelProps) {
+  const [draft, setDraft] = useState('');
+  const [category, setCategory] = useState('preference');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+
+  const handleAdd = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft.trim()) return;
+    onAddMemory(draft.trim(), category);
+    setDraft('');
+  };
+
+  return (
+    <div className="space-y-5 max-w-2xl">
+      <div>
+        <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
+          <Brain className="w-4 h-4 text-[#9B72CB]" />
+          <span>Persistent Personal Memory</span>
+        </h3>
+        <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+          Enabled memories are automatically injected into your system context across all chats.
+        </p>
+      </div>
+
+      <label className="flex items-center justify-between gap-4 p-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50 cursor-pointer">
+        <div>
+          <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+            Auto-Save Memories
+          </div>
+          <div className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+            After each reply, quietly extract new enduring facts/preferences using your active Custom Endpoint.
+          </div>
+        </div>
+        <input
+          type="checkbox"
+          checked={autoSaveMemories}
+          onChange={(e) => onToggleAutoSave(e.target.checked)}
+          className="w-4 h-4 accent-[#9B72CB] cursor-pointer"
+        />
+      </label>
+
+      <form onSubmit={handleAdd} className="flex flex-col sm:flex-row gap-2">
+        <input
+          type="text"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="Add a fact or preference (e.g. I run Qwen 27B on Kaggle T4 GPUs)"
+          className="flex-1 h-10 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-sm text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+        />
+        <select
+          value={category}
+          onChange={(e) => setCategory(e.target.value)}
+          aria-label="Memory category"
+          className="h-10 px-3 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer"
+        >
+          <option value="preference">Preference</option>
+          <option value="profile">Profile</option>
+          <option value="stack">Tech Stack</option>
+          <option value="project">Project</option>
+        </select>
+        <button
+          type="submit"
+          className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          <span>Add</span>
+        </button>
+      </form>
+
+      <div className="space-y-2">
+        {memories.length === 0 ? (
+          <div className="p-6 rounded-2xl border border-dashed border-[#DDE3EA] dark:border-[#333537] text-center text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+            No memories stored yet. Add your stack, hardware, or preferred style above.
+          </div>
+        ) : (
+          memories.map((mem) => (
+            <div
+              key={mem.id}
+              className="flex items-start gap-3 p-3.5 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50"
+            >
+              <input
+                type="checkbox"
+                checked={mem.enabled}
+                onChange={(e) => onUpdateMemory({ ...mem, enabled: e.target.checked, updatedAt: Date.now() })}
+                aria-label={`Enable memory: ${mem.content}`}
+                className="mt-1 w-4 h-4 accent-[#9B72CB] cursor-pointer"
+              />
+              <div className="flex-1 min-w-0">
+                {editingId === mem.id ? (
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={editDraft}
+                      onChange={(e) => setEditDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && editDraft.trim()) {
+                          onUpdateMemory({ ...mem, content: editDraft.trim(), updatedAt: Date.now() });
+                          setEditingId(null);
+                        }
+                        if (e.key === 'Escape') setEditingId(null);
+                      }}
+                      autoFocus
+                      className="flex-1 h-8 px-2.5 rounded-lg bg-white dark:bg-[#1E1F20] border border-[#4285F4] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (editDraft.trim()) {
+                          onUpdateMemory({ ...mem, content: editDraft.trim(), updatedAt: Date.now() });
+                        }
+                        setEditingId(null);
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-[#1A73E8] text-white text-xs cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <p
+                      className={`text-sm leading-relaxed ${
+                        mem.enabled
+                          ? 'text-[#1F1F1F] dark:text-[#E3E3E3]'
+                          : 'text-[#5F6368] dark:text-[#9AA0A6] line-through'
+                      }`}
+                    >
+                      {mem.content}
+                    </p>
+                    <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-[#E9EEF6] dark:bg-[#282A2C] text-[10px] font-mono uppercase text-[#5F6368] dark:text-[#9AA0A6]">
+                      {mem.category}
+                    </span>
+                  </>
+                )}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingId(mem.id);
+                    setEditDraft(mem.content);
+                  }}
+                  aria-label="Edit memory"
+                  className="p-1.5 rounded-lg text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteMemory(mem.id)}
+                  aria-label="Delete memory"
+                  className="p-1.5 rounded-lg text-[#5F6368] dark:text-[#9AA0A6] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ======================== 3. TOOLS & KEYS TAB ======================== */
+
+interface ToolsPanelProps {
+  toolSettings: ToolSettings;
+  onUpdateToolSettings: (next: ToolSettings) => void;
+}
+
+export function ToolsPanel({ toolSettings, onUpdateToolSettings }: ToolsPanelProps) {
+  const [showTavily, setShowTavily] = useState(false);
+  const [showSerper, setShowSerper] = useState(false);
+
+  const toggleTool = (id: ToolId) => {
+    onUpdateToolSettings({
+      ...toolSettings,
+      enabledTools: {
+        ...toolSettings.enabledTools,
+        [id]: !toolSettings.enabledTools[id],
+      },
+    });
+  };
+
+  return (
+    <div className="space-y-5 max-w-2xl">
+      <div>
+        <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
+          <Wrench className="w-4 h-4 text-[#4285F4]" />
+          <span>Client-Side Tools & Search Keys</span>
+        </h3>
+        <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+          Enable OpenAI-compatible function calling tools. When your model calls a tool, Lumina executes it locally and loops the output back automatically.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        {(Object.keys(TOOL_METADATA) as ToolId[]).map((toolId) => {
+          const meta = TOOL_METADATA[toolId];
+          const active = toolSettings.enabledTools[toolId];
+          return (
+            <label
+              key={toolId}
+              className={`flex items-start justify-between gap-3 p-3.5 rounded-2xl border cursor-pointer transition-colors ${
+                active
+                  ? 'border-[#4285F4] bg-[#4285F4]/10'
+                  : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                  {meta.name}
+                </div>
+                <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+                  {meta.description}
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={active}
+                onChange={() => toggleTool(toolId)}
+                className="mt-1 w-4 h-4 accent-[#1A73E8] cursor-pointer"
+              />
+            </label>
+          );
+        })}
+      </div>
+
+      {/* Optional Web Search API Keys */}
+      <div className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/55 p-4 space-y-3.5">
+        <div className="flex items-center gap-2 text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <KeyRound className="w-4 h-4 text-[#4285F4]" />
+          <span>Optional Web Search Provider</span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {(['tavily', 'serper'] as const).map((provider) => (
+            <button
+              key={provider}
+              type="button"
+              onClick={() =>
+                onUpdateToolSettings({ ...toolSettings, searchProvider: provider })
+              }
+              className={`h-8 px-3.5 rounded-xl text-xs font-medium capitalize cursor-pointer ${
+                toolSettings.searchProvider === provider
+                  ? 'bg-[#1A73E8] text-white'
+                  : 'bg-white dark:bg-[#282A2C] text-[#5F6368] dark:text-[#9AA0A6] border border-[#DDE3EA] dark:border-[#333537]'
+              }`}
+            >
+              {provider}
+            </button>
+          ))}
+        </div>
+
+        <div>
+          <label
+            htmlFor="tavily-key"
+            className="block text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1"
+          >
+            Tavily API Key (optional)
+          </label>
+          <div className="relative">
+            <input
+              id="tavily-key"
+              type={showTavily ? 'text' : 'password'}
+              value={toolSettings.tavilyApiKey}
+              onChange={(e) =>
+                onUpdateToolSettings({ ...toolSettings, tavilyApiKey: e.target.value })
+              }
+              placeholder="tvly-..."
+              autoComplete="off"
+              className="w-full h-10 pl-3 pr-10 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowTavily((p) => !p)}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 w-8 flex items-center justify-center text-[#5F6368] cursor-pointer"
+            >
+              {showTavily ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label
+            htmlFor="serper-key"
+            className="block text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1"
+          >
+            Serper API Key (optional)
+          </label>
+          <div className="relative">
+            <input
+              id="serper-key"
+              type={showSerper ? 'text' : 'password'}
+              value={toolSettings.serperApiKey}
+              onChange={(e) =>
+                onUpdateToolSettings({ ...toolSettings, serperApiKey: e.target.value })
+              }
+              placeholder="Serper X-API-KEY..."
+              autoComplete="off"
+              className="w-full h-10 pl-3 pr-10 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
+            />
+            <button
+              type="button"
+              onClick={() => setShowSerper((p) => !p)}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 w-8 flex items-center justify-center text-[#5F6368] cursor-pointer"
+            >
+              {showSerper ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ======================== 4. SLASH COMMANDS TAB ======================== */
+
+interface SlashCommandsPanelProps {
+  commands: SlashCommand[];
+  onAddCommand: (cmd: Omit<SlashCommand, 'id'>) => void;
+  onDeleteCommand: (id: string) => void;
+}
+
+export function SlashCommandsPanel({
+  commands,
+  onAddCommand,
+  onDeleteCommand,
+}: SlashCommandsPanelProps) {
+  const [trigger, setTrigger] = useState('');
+  const [label, setLabel] = useState('');
+  const [description, setDescription] = useState('');
+  const [template, setTemplate] = useState('');
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTrigger = trigger.trim().replace(/^\/*/, '/').toLowerCase();
+    if (!cleanTrigger || cleanTrigger === '/' || !template.trim()) return;
+    onAddCommand({
+      trigger: cleanTrigger,
+      label: label.trim() || cleanTrigger,
+      description: description.trim() || 'Custom prompt template',
+      template: template.trim() + '\n\n',
+      isBuiltin: false,
+    });
+    setTrigger('');
+    setLabel('');
+    setDescription('');
+    setTemplate('');
+  };
+
+  return (
+    <div className="space-y-5 max-w-2xl">
+      <div>
+        <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
+          <Terminal className="w-4 h-4 text-[#4285F4]" />
+          <span>Slash Commands & Prompt Templates</span>
+        </h3>
+        <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+          Type <code className="font-mono">/</code> at the start of the composer to insert reusable templates instantly.
+        </p>
+      </div>
+
+      <form
+        onSubmit={handleSubmit}
+        className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/55 p-4 space-y-3"
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <input
+            type="text"
+            value={trigger}
+            onChange={(e) => setTrigger(e.target.value)}
+            placeholder="/review"
+            required
+            className="h-9 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
+          />
+          <input
+            type="text"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="Code Review"
+            className="h-9 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+          />
+        </div>
+        <input
+          type="text"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Short description shown in command menu"
+          className="w-full h-9 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+        />
+        <textarea
+          rows={3}
+          value={template}
+          onChange={(e) => setTemplate(e.target.value)}
+          placeholder="Prompt prefix injected when selected..."
+          required
+          className="w-full p-2.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+        />
+        <button
+          type="submit"
+          className="h-9 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>Add Slash Command</span>
+        </button>
+      </form>
+
+      <div className="space-y-2">
+        {commands.map((cmd) => (
+          <div
+            key={cmd.id}
+            className="flex items-start justify-between gap-3 p-3.5 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50"
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded-md bg-[#D3E3FD] dark:bg-[#004A77]/55 text-[#041E49] dark:text-[#C2E7FF] text-xs font-mono font-medium">
+                  {cmd.trigger}
+                </span>
+                <span className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                  {cmd.label}
+                </span>
+              </div>
+              <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-1">
+                {cmd.description}
+              </p>
+            </div>
+            {!cmd.isBuiltin && (
+              <button
+                type="button"
+                onClick={() => onDeleteCommand(cmd.id)}
+                aria-label={`Delete command ${cmd.trigger}`}
+                className="p-1.5 rounded-lg text-[#5F6368] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ======================== 5. SECURITY (PIN LOCK) TAB ======================== */
+
+interface SecurityPanelProps {
+  security: SecuritySettings;
+  onUpdateSecurity: (next: SecuritySettings) => void;
+  onLockNow: () => void;
+  onToast: (type: 'success' | 'error' | 'info', message: string) => void;
+}
+
+export function SecurityPanel({
+  security,
+  onUpdateSecurity,
+  onLockNow,
+  onToast,
+}: SecurityPanelProps) {
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [currentPin, setCurrentPin] = useState('');
+  const [error, setError] = useState('');
+
+  const handleSetPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!/^\d{4,6}$/.test(newPin)) {
+      setError('PIN must be 4 to 6 digits.');
+      return;
+    }
+    if (newPin !== confirmPin) {
+      setError('PIN confirmation does not match.');
+      return;
+    }
+    if (security.pinEnabled) {
+      const ok = await verifyPin(currentPin, security.pinSalt, security.pinHash);
+      if (!ok) {
+        setError('Current PIN is incorrect.');
+        return;
+      }
+    }
+
+    const salt = generateSalt();
+    const hash = await hashPin(newPin, salt);
+    onUpdateSecurity({ pinEnabled: true, pinHash: hash, pinSalt: salt });
+    setNewPin('');
+    setConfirmPin('');
+    setCurrentPin('');
+    onToast('success', 'App PIN Lock enabled (stored as SHA-256 hash).');
+  };
+
+  const handleDisablePin = async () => {
+    setError('');
+    const ok = await verifyPin(currentPin, security.pinSalt, security.pinHash);
+    if (!ok) {
+      setError('Enter your current PIN to disable App PIN Lock.');
+      return;
+    }
+    onUpdateSecurity({ pinEnabled: false, pinHash: '', pinSalt: '' });
+    setCurrentPin('');
+    onToast('info', 'App PIN Lock disabled.');
+  };
+
+  return (
+    <div className="space-y-5 max-w-xl">
+      <div>
+        <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-emerald-500" />
+          <span>Security & Session Controls</span>
+        </h3>
+        <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+          Protect your personal AI workspace with an optional 4–6 digit PIN (stored only as a salted SHA-256 hash).
+        </p>
+      </div>
+
+      <form
+        onSubmit={handleSetPin}
+        className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/55 p-4 space-y-3"
+      >
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+            App PIN Lock
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+              security.pinEnabled
+                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                : 'bg-[#E9EEF6] dark:bg-[#282A2C] text-[#5F6368] dark:text-[#9AA0A6]'
+            }`}
+          >
+            {security.pinEnabled ? 'Active' : 'Off'}
+          </span>
+        </div>
+
+        {security.pinEnabled && (
+          <input
+            type="password"
+            inputMode="numeric"
+            maxLength={6}
+            value={currentPin}
+            onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ''))}
+            placeholder="Current PIN"
+            className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-sm font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
+          />
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <input
+            type="password"
+            inputMode="numeric"
+            maxLength={6}
+            value={newPin}
+            onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+            placeholder="New 4–6 digit PIN"
+            className="h-10 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-sm font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
+          />
+          <input
+            type="password"
+            inputMode="numeric"
+            maxLength={6}
+            value={confirmPin}
+            onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
+            placeholder="Confirm PIN"
+            className="h-10 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-sm font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
+          />
+        </div>
+
+        {error && (
+          <p role="alert" className="text-xs text-rose-500">
+            {error}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <button
+            type="submit"
+            className="h-9 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-xs font-medium cursor-pointer"
+          >
+            {security.pinEnabled ? 'Update PIN' : 'Enable PIN Lock'}
+          </button>
+          {security.pinEnabled && (
+            <>
+              <button
+                type="button"
+                onClick={onLockNow}
+                className="h-9 px-3.5 rounded-xl bg-white dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>Lock Now</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDisablePin()}
+                className="h-9 px-3.5 rounded-xl border border-rose-500/35 text-rose-500 hover:bg-rose-500/10 text-xs font-medium cursor-pointer"
+              >
+                Disable PIN
+              </button>
+            </>
+          )}
+        </div>
+      </form>
+    </div>
+  );
+}

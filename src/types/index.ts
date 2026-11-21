@@ -1,0 +1,214 @@
+export type ApiMode =
+  | 'auto'
+  | 'chat-completions'
+  | 'responses'
+  | 'anthropic-messages';
+
+export type EndpointStatus = 'untested' | 'connected' | 'error';
+
+export interface CustomEndpoint {
+  id: string;
+  name: string;
+  providerId: string;
+  url: string;
+  apiMode: ApiMode;
+  defaultModel: string;
+  discoveredModels: string[];
+  contextLength: string; // "Auto" or numeric string like "32768"
+  apiKey: string;
+  useForNewChats: boolean;
+  isFallback?: boolean;
+  discoverModels: boolean;
+  status: EndpointStatus;
+  lastError?: string;
+  lastTestedAt?: number;
+}
+
+export type AgentExecutionMode = 'auto-send' | 'preview-edit';
+export type AgentModeType = 'prompt-optimizer' | 'autonomous-loop';
+
+export interface AgentModeSettings {
+  enabled: boolean;
+  mode: AgentModeType;
+  executionMode: AgentExecutionMode;
+  systemPrompt: string;
+  temperature: number;
+  topP: number;
+  maxTokens: number;
+  repeatPenalty: number;
+  enableThinking: boolean;
+  autoSaveMemories: boolean;
+  kaggleTimerEnabled: boolean;
+}
+
+export type ThemeMode = 'dark' | 'light';
+
+export interface AppearanceSettings {
+  theme: ThemeMode;
+  compactMode: boolean;
+}
+
+export type ToolId = 'calculator' | 'datetime' | 'url_reader' | 'web_search';
+
+export interface ToolSettings {
+  enabledTools: Record<ToolId, boolean>;
+  searchProvider: 'tavily' | 'serper';
+  tavilyApiKey: string;
+  serperApiKey: string;
+}
+
+export interface ToolCallRecord {
+  id: string;
+  name: string;
+  args: string;
+  result: string;
+  status: 'running' | 'done' | 'error';
+}
+
+export interface AutonomousStep {
+  id: string;
+  index: number;
+  title: string;
+  status: 'pending' | 'running' | 'done' | 'error';
+  output?: string;
+}
+
+export interface FileAttachment {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  content: string;
+  truncated?: boolean;
+}
+
+export interface MemoryItem {
+  id: string;
+  content: string;
+  category: string;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PersonaProfile {
+  id: string;
+  name: string;
+  description: string;
+  systemPrompt: string;
+  temperature: number;
+  isBuiltin?: boolean;
+}
+
+export interface SlashCommand {
+  id: string;
+  trigger: string; // e.g., "/fix"
+  label: string;
+  description: string;
+  template: string;
+  isBuiltin?: boolean;
+}
+
+export interface ChatFolder {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
+export interface SupabaseConfig {
+  url: string;
+  anonKey: string;
+}
+
+export interface SecuritySettings {
+  pinEnabled: boolean;
+  pinHash: string;
+  pinSalt: string;
+}
+
+export interface ArtifactPreview {
+  language: 'html' | 'svg' | 'mermaid';
+  code: string;
+  title?: string;
+}
+
+export interface MessageErrorInfo {
+  message: string;
+  code?: string;
+  hint?: string;
+  isNgrokOffline?: boolean;
+}
+
+export type MessagePhase = 'optimizing' | 'planning' | 'executing' | 'tools' | 'thinking' | 'streaming';
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  reasoning?: string;
+  isThinking?: boolean;
+  phase?: MessagePhase;
+  originalPrompt?: string;
+  optimizedPrompt?: string;
+  promptUsed?: string;
+  attachments?: FileAttachment[];
+  toolCalls?: ToolCallRecord[];
+  autonomousSteps?: AutonomousStep[];
+  endpointName?: string;
+  modelId?: string;
+  createdAt: number;
+  error?: MessageErrorInfo;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  endpointId: string;
+  modelId: string;
+  folderId?: string | null;
+  pinned?: boolean;
+  personaId?: string;
+  compactedSummary?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PendingAgentPreview {
+  originalPrompt: string;
+  optimizedPrompt: string;
+  chatId: string | null;
+  editingUserMessageId?: string;
+  attachments?: FileAttachment[];
+}
+
+export interface ToastItem {
+  id: string;
+  type: 'success' | 'error' | 'info';
+  message: string;
+}
+
+export type SettingsTab =
+  | 'endpoints'
+  | 'parameters'
+  | 'agent'
+  | 'memory'
+  | 'tools'
+  | 'commands'
+  | 'appearance'
+  | 'security'
+  | 'data';
+
+export interface BackupPayload {
+  version: 1 | 2;
+  exportedAt: string;
+  endpoints: CustomEndpoint[];
+  chats: ChatSession[];
+  folders?: ChatFolder[];
+  memories?: MemoryItem[];
+  personas?: PersonaProfile[];
+  slashCommands?: SlashCommand[];
+  agentSettings: AgentModeSettings;
+  appearance: AppearanceSettings;
+  toolSettings?: ToolSettings;
+}

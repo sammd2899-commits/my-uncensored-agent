@@ -1,0 +1,348 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildChatUrl,
+  buildModelsUrl,
+  buildRequestHeaders,
+  classifyEndpointError,
+  extractModelsFromResponse,
+  normalizeEndpointUrl,
+  slugifyProviderId,
+} from './endpointUtils';
+import {
+  cleanOptimizedPrompt,
+  computePromptSavings,
+  generateChatTitle,
+  parseSseLine,
+  parseThinkTags,
+} from './streamParser';
+import {
+  createDefaultEndpoints,
+  DEFAULT_AGENT_SETTINGS,
+  DEFAULT_APPEARANCE,
+  parseBackupJson,
+  serializeBackup,
+} from './storage';
+
+test('slugifyProviderId converts display names into clean Hermes provider slugs', () => {
+  assert.equal(slugifyProviderId('Kaggle Qwen 27B'), 'kaggle-qwen-27b');
+  assert.equal(slugifyProviderId('  My Local LM-Studio!! '), 'my-local-lm-studio');
+  assert.equal(slugifyProviderId(''), '');
+});
+
+test('normalizeEndpointUrl trims trailing slashes and builds models/chat URLs', () => {
+  assert.equal(
+    normalizeEndpointUrl('  https://abc123.ngrok-free.app/v1///  '),
+    'https://abc123.ngrok-free.app/v1'
+  );
+  assert.equal(
+    buildModelsUrl('https://abc123.ngrok-free.app/v1/'),
+    'https://abc123.ngrok-free.app/v1/models'
+  );
+  assert.equal(
+    buildChatUrl('https://abc123.ngrok-free.app/v1/', 'chat-completions'),
+    'https://abc123.ngrok-free.app/v1/chat/completions'
+  );
+  assert.equal(
+    buildChatUrl('https://abc123.ngrok-free.app/v1', 'responses'),
+    'https://abc123.ngrok-free.app/v1/responses'
+  );
+  assert.equal(
+    buildChatUrl('https://abc123.ngrok-free.app/v1', 'anthropic-messages'),
+    'https://abc123.ngrok-free.app/v1/messages'
+  );
+});
+
+test('buildRequestHeaders enforces mandatory Ngrok skip header and Bearer fallback', () => {
+  const defaultHeaders = buildRequestHeaders('');
+  assert.equal(defaultHeaders['ngrok-skip-browser-warning'], 'true');
+  assert.equal(defaultHeaders['Content-Type'], 'application/json');
+  assert.equal(defaultHeaders.Authorization, 'Bearer lm-studio');
+
+  const customHeaders = buildRequestHeaders('sk-secret-123', 'anthropic-messages');
+  assert.equal(customHeaders['ngrok-skip-browser-warning'], 'true');
+  assert.equal(customHeaders.Authorization, 'Bearer sk-secret-123');
+  assert.equal(customHeaders['x-api-key'], 'sk-secret-123');
+});
+
+test('extractModelsFromResponse reads OpenAI data arrays and deduplicates IDs', () => {
+  const models = extractModelsFromResponse({
+    object: 'list',
+    data: [
+      { id: 'huihui-qwen3.8-27b' },
+      { id: 'qwen2.5-coder-14b' },
+      { id: 'huihui-qwen3.8-27b' },
+    ],
+  });
+  assert.deepEqual(models, ['huihui-qwen3.8-27b', 'qwen2.5-coder-14b']);
+});
+
+test('classifyEndpointError identifies Ngrok ERR_NGROK_3200 and HTML interstitials', () => {
+  const offline = classifyEndpointError(404, 'The endpoint foo.ngrok-free.app is offline. ERR_NGROK_3200');
+  assert.equal(offline.code, 'ERR_NGROK_3200');
+  assert.equal(offline.isNgrokOffline, true);
+
+  const html = classifyEndpointError(200, '<!DOCTYPE html><html><body>ngrok-free visit site</body></html>');
+  assert.equal(html.isNgrokOffline, true);
+
+  const cors = classifyEndpointError(undefined, undefined, new TypeError('Failed to fetch'));
+  assert.equal(cors.code, 'NETWORK_OR_CORS');
+  assert.equal(cors.isNgrokOffline, true);
+});
+
+test('parseThinkTags handles streaming incomplete and complete <think> blocks', () => {
+  const streaming = parseThinkTags('<think>Analyzing the problem step by step...');
+  assert.equal(streaming.isThinking, true);
+  assert.equal(streaming.reasoning, 'Analyzing the problem step by step...');
+  assert.equal(streaming.content, '');
+
+  const complete = parseThinkTags('<think>Check edge cases.</think>\n\nHere is the solution.');
+  assert.equal(complete.isThinking, false);
+  assert.equal(complete.reasoning, 'Check edge cases.');
+  assert.equal(complete.content, 'Here is the solution.');
+});
+
+test('parseSseLine extracts deltas across Chat Completions, reasoning_content, Responses, and Anthropic', () => {
+  const chatChunk = parseSseLine(
+    'data: {"choices":[{"delta":{"content":"Hello","reasoning_content":"Step 1"}}]}',
+    'chat-completions'
+  );
+  assert.equal(chatChunk.contentDelta, 'Hello');
+  assert.equal(chatChunk.reasoningDelta, 'Step 1');
+
+  const doneChunk = parseSseLine('data: [DONE]', 'chat-completions');
+  assert.equal(doneChunk.done, true);
+
+  const responsesChunk = parseSseLine(
+    'data: {"type":"response.output_text.delta","delta":"World"}',
+    'responses'
+  );
+  assert.equal(responsesChunk.contentDelta, 'World');
+
+  const anthropicChunk = parseSseLine(
+    'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}',
+    'anthropic-messages'
+  );
+  assert.equal(anthropicChunk.contentDelta, 'Hi');
+});
+
+test('computePromptSavings and generateChatTitle compute accurate efficiency metrics', () => {
+  const savings = computePromptSavings(
+    'Hey can you please maybe help me write a python script that sorts a list of dictionaries by date? Thanks so much!',
+    'Write a Python script to sort a list of dicts by date.'
+  );
+  assert.ok(savings.savedChars > 40);
+  assert.ok(savings.savedPercent > 40);
+  assert.ok(savings.estTokensSaved >= 10);
+
+  assert.equal(generateChatTitle('   # Build a FastAPI webhook handler  '), 'Build a FastAPI webhook handler');
+});
+
+test('backup serialization and validation round-trips cleanly and rejects corrupt JSON', () => {
+  const raw = serializeBackup({
+    endpoints: createDefaultEndpoints(),
+    chats: [],
+    agentSettings: DEFAULT_AGENT_SETTINGS,
+    appearance: DEFAULT_APPEARANCE,
+  });
+
+  const parsed = parseBackupJson(raw);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.data.endpoints.length, 1);
+    assert.equal(parsed.data.endpoints[0].providerId, 'kaggle-qwen-27b');
+  }
+
+  const invalid = parseBackupJson('{not valid json');
+  assert.equal(invalid.ok, false);
+});
+
+test('cleanOptimizedPrompt strips think blocks, code fences, and outer quotes, returning empty on blank output', () => {
+  assert.equal(
+    cleanOptimizedPrompt('<think>Shortening request</think>\n"Explain React useEffect cleanup concisely."'),
+    'Explain React useEffect cleanup concisely.'
+  );
+  assert.equal(
+    cleanOptimizedPrompt("```markdown\n'List 3 PostgreSQL indexing tips.'\n```"),
+    'List 3 PostgreSQL indexing tips.'
+  );
+  assert.equal(cleanOptimizedPrompt('<think>only thoughts, no output</think>   '), '');
+  assert.equal(cleanOptimizedPrompt('   \n  '), '');
+});
+
+test('parseSseLine captures embedded SSE error payloads and tool_calls deltas', () => {
+  const errChunk = parseSseLine(
+    'data: {"error":{"message":"context length exceeded"}}',
+    'chat-completions'
+  );
+  assert.equal(errChunk.error, 'context length exceeded');
+
+  const toolChunk = parseSseLine(
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"calculator","arguments":"{\\"expression\\":\\"6*7\\"}"}}]}}]}',
+    'chat-completions'
+  );
+  assert.equal(toolChunk.toolCallDeltas?.length, 1);
+  assert.equal(toolChunk.toolCallDeltas?.[0].name, 'calculator');
+});
+
+test('parseAutonomousPlan extracts 2-4 clean numbered steps', async () => {
+  const { parseAutonomousPlan } = await import('./streamParser');
+  const steps = parseAutonomousPlan(
+    '<think>planning</think>\n1. **Inspect schema** and constraints\n2. Build API client\n3. Verify edge cases\n4. Summarize findings\n5. Extra ignored'
+  );
+  assert.equal(steps.length, 4);
+  assert.equal(steps[0], 'Inspect schema** and constraints'.replace('** ', ' '));
+  assert.equal(steps[1], 'Build API client');
+});
+
+test('evaluateSafeExpression computes math accurately and rejects code injection', async () => {
+  const { evaluateSafeExpression } = await import('./safeMath');
+  assert.equal(evaluateSafeExpression('(12 + 8) * 3 / 2'), 30);
+  assert.equal(evaluateSafeExpression('sqrt(144) + pow(2, 5)'), 44);
+  assert.equal(evaluateSafeExpression('Math.max(4, 19, 2)'), 19);
+  assert.throws(() => evaluateSafeExpression('process.exit(1)'));
+  assert.throws(() => evaluateSafeExpression('10 / 0'));
+});
+
+test('cryptoUtils hashes/verifies PINs and round-trips AES-GCM encrypted backups', async () => {
+  const {
+    decryptBackupJson,
+    encryptBackupJson,
+    generateSalt,
+    hashPin,
+    isEncryptedBackup,
+    verifyPin,
+  } = await import('./cryptoUtils');
+
+  const salt = generateSalt();
+  const hash = await hashPin('4829', salt);
+  assert.equal(await verifyPin('4829', salt, hash), true);
+  assert.equal(await verifyPin('1111', salt, hash), false);
+
+  const plain = JSON.stringify({ hello: 'lumina', endpoints: [] });
+  const encrypted = await encryptBackupJson(plain, 'my-strong-passphrase');
+  assert.equal(isEncryptedBackup(encrypted), true);
+  assert.equal(isEncryptedBackup(plain), false);
+
+  const decrypted = await decryptBackupJson(encrypted, 'my-strong-passphrase');
+  assert.equal(decrypted, plain);
+  await assert.rejects(() => decryptBackupJson(encrypted, 'wrong-passphrase'));
+});
+
+test('tokenUtils estimates tokens and parses context window cleanly', async () => {
+  const { estimateChatTokens, formatTokenCount, parseContextWindow } = await import('./tokenUtils');
+  assert.equal(parseContextWindow('32768'), 32768);
+  assert.equal(parseContextWindow('Auto'), 32768);
+  assert.equal(formatTokenCount(4200), '4.2k');
+  assert.equal(formatTokenCount(850), '850');
+
+  const tokens = estimateChatTokens({
+    messages: [
+      { id: '1', role: 'user', content: 'Hello world from Lumina', createdAt: 1 },
+    ],
+    memories: [
+      { id: 'm1', content: 'Uses Kaggle T4 GPUs', category: 'stack', enabled: true, createdAt: 1, updatedAt: 1 },
+    ],
+  });
+  assert.ok(tokens > 20);
+});
+
+test('toolsEngine builds OpenAI schema and executes calculator + datetime safely', async () => {
+  const { buildOpenAiToolsSchema, executeClientTool } = await import('../services/toolsEngine');
+  const toolSettings = {
+    enabledTools: { calculator: true, datetime: true, url_reader: true, web_search: true },
+    searchProvider: 'tavily' as const,
+    tavilyApiKey: '',
+    serperApiKey: '',
+  };
+
+  // web_search omitted cleanly when API key is not configured
+  const schema = buildOpenAiToolsSchema(toolSettings);
+  assert.deepEqual(
+    schema.map((t) => t.function.name),
+    ['calculator', 'get_current_datetime', 'read_webpage']
+  );
+
+  const calcRes = await executeClientTool('calculator', '{"expression":"(5+7)*10"}', toolSettings);
+  assert.equal(calcRes.ok, true);
+  assert.match(calcRes.output, /120/);
+
+  const dtRes = await executeClientTool('get_current_datetime', '{}', toolSettings);
+  assert.equal(dtRes.ok, true);
+  assert.match(dtRes.output, /timezone/);
+
+  // URL Reader blocks loopback/private network addresses
+  const ssrfRes = await executeClientTool('read_webpage', '{"url":"http://127.0.0.1:8080/secret"}', toolSettings);
+  assert.equal(ssrfRes.ok, false);
+});
+
+test('streamParser handles orphan </think>, empty delta + message.content fallback, and SSE/JSON bodies', async () => {
+  const { extractCompletionFromBody, parseSseLine, parseThinkTags } = await import('./streamParser');
+
+  // Orphan closing </think> (llama.cpp Qwen3 template injecting <think> in prompt)
+  const orphan = parseThinkTags('Step 1: analyze carefully\n</think>\nFinal concrete answer.');
+  assert.equal(orphan.reasoning, 'Step 1: analyze carefully');
+  assert.equal(orphan.content, 'Final concrete answer.');
+  assert.equal(orphan.isThinking, false);
+
+  // Empty delta object + populated choice.message.content (non-streaming fallback inside SSE or raw JSON)
+  const fallbackDelta = parseSseLine(
+    '{"choices":[{"delta":{},"message":{"content":"Answer from message.content"}}]}',
+    'chat-completions'
+  );
+  assert.equal(fallbackDelta.contentDelta, 'Answer from message.content');
+
+  // extractCompletionFromBody handles SSE frames returned even when stream:false was requested
+  const sseBody = [
+    'data: {"choices":[{"delta":{"content":"Rewritten "}}]}',
+    'data: {"choices":[{"delta":{"content":"prompt."}}]}',
+    'data: [DONE]',
+  ].join('\n');
+  const fromSse = extractCompletionFromBody(sseBody, 'chat-completions');
+  assert.equal(fromSse.ok, true);
+  if (fromSse.ok) {
+    assert.equal(fromSse.content, 'Rewritten prompt.');
+  }
+
+  // extractCompletionFromBody handles standard JSON response
+  const fromJson = extractCompletionFromBody(
+    JSON.stringify({ choices: [{ message: { content: 'Direct JSON answer' } }] }),
+    'chat-completions'
+  );
+  assert.equal(fromJson.ok, true);
+  if (fromJson.ok) {
+    assert.equal(fromJson.content, 'Direct JSON answer');
+  }
+});
+
+test('storage defaults enforce Projects-only folder, env-only Supabase config, and length-obeying prompts', async () => {
+  const {
+    BUILTIN_FOLDERS,
+    BUILTIN_PERSONAS,
+    DEFAULT_AGENT_SETTINGS,
+    DEFAULT_AGENT_SYSTEM_PROMPT,
+    DEFAULT_BALANCED_ASSISTANT_PROMPT,
+    STORAGE_KEYS,
+    loadSupabaseConfig,
+  } = await import('./storage');
+
+  assert.deepEqual(
+    BUILTIN_FOLDERS.map((f) => f.name),
+    ['Projects']
+  );
+
+  // Supabase config must never have a localStorage key
+  assert.equal('SUPABASE_CONFIG' in STORAGE_KEYS, false);
+  const sb = loadSupabaseConfig();
+  assert.equal(typeof sb.url, 'string');
+  assert.equal(typeof sb.anonKey, 'string');
+
+  // Generous maxTokens + length-obeying balanced default & optimizer prompt
+  assert.ok(DEFAULT_AGENT_SETTINGS.maxTokens >= 3072);
+  assert.match(DEFAULT_BALANCED_ASSISTANT_PROMPT, /length|format/i);
+  assert.match(DEFAULT_AGENT_SYSTEM_PROMPT, /length|format/i);
+  assert.equal(BUILTIN_PERSONAS[0].systemPrompt, DEFAULT_BALANCED_ASSISTANT_PROMPT);
+});
+
+
+

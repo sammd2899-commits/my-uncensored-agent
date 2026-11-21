@@ -1,0 +1,1924 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { ArrowDown } from 'lucide-react';
+import type {
+  AgentModeSettings,
+  AgentModeType,
+  AppearanceSettings,
+  ArtifactPreview,
+  AutonomousStep,
+  BackupPayload,
+  ChatFolder,
+  ChatMessage,
+  ChatSession,
+  CustomEndpoint,
+  FileAttachment,
+  MemoryItem,
+  PendingAgentPreview,
+  PersonaProfile,
+  SecuritySettings,
+  SettingsTab,
+  SlashCommand,
+  ToastItem,
+  ToolId,
+  ToolSettings,
+} from './types';
+import {
+  loadActiveChatId,
+  loadActivePersonaId,
+  loadAgentSettings,
+  loadAppearance,
+  loadChats,
+  loadEndpoints,
+  loadFolders,
+  loadMemories,
+  loadPersonas,
+  loadSecuritySettings,
+  loadSlashCommands,
+  loadSupabaseConfig,
+  loadToolSettings,
+  saveActiveChatId,
+  saveActivePersonaId,
+  saveAgentSettings,
+  saveAppearance,
+  saveChats,
+  saveEndpoints,
+  saveFolders,
+  saveMemories,
+  savePersonas,
+  saveSecuritySettings,
+  saveSlashCommands,
+  saveToolSettings,
+} from './utils/storage';
+import { generateChatTitle } from './utils/streamParser';
+import { estimateChatTokens, parseContextWindow } from './utils/tokenUtils';
+import {
+  buildSystemContextPrompt,
+  compactConversationHistory,
+  executeAutonomousStep,
+  extractNewMemories,
+  optimizePrompt,
+  planAutonomousSteps,
+  runAgentPromptRedesign,
+  streamChatCompletion,
+} from './services/apiClient';
+import {
+  deleteChatFromSupabase,
+  deleteEndpointFromSupabase,
+  deleteFolderFromSupabase,
+  deleteMemoryFromSupabase,
+  deletePersonaFromSupabase,
+  deleteSlashCommandFromSupabase,
+  isSupabaseConfigured,
+  pullAllFromSupabase,
+  pushChatToSupabase,
+  pushEndpointsToSupabase,
+  pushFoldersToSupabase,
+  pushMemoriesToSupabase,
+  pushPersonasToSupabase,
+  pushSlashCommandsToSupabase,
+  pushUserSettingsToSupabase,
+} from './services/supabaseClient';
+import { Sidebar } from './components/Sidebar';
+import { TopHeader } from './components/TopHeader';
+import { EmptyState } from './components/EmptyState';
+import { MessageItem } from './components/MessageItem';
+import { Composer } from './components/Composer';
+import { SettingsModal } from './components/SettingsModal';
+import { QuickUrlPopover } from './components/QuickUrlPopover';
+import { ToastContainer } from './components/ToastContainer';
+import { CanvasPreviewPanel } from './components/CanvasPreviewPanel';
+import { PinLockScreen } from './components/PinLockScreen';
+
+function createId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export default function App() {
+  // Persistent State (localStorage + optional Supabase Cloud Sync)
+  const [endpoints, setEndpoints] = useState<CustomEndpoint[]>(() => loadEndpoints());
+  const [folders, setFolders] = useState<ChatFolder[]>(() => loadFolders());
+  const [chats, setChats] = useState<ChatSession[]>(() => loadChats());
+  const [activeChatId, setActiveChatId] = useState<string | null>(() => {
+    const savedId = loadActiveChatId();
+    const loadedChats = loadChats();
+    if (savedId && loadedChats.some((c) => c.id === savedId)) return savedId;
+    return null;
+  });
+  const [memories, setMemories] = useState<MemoryItem[]>(() => loadMemories());
+  const [personas, setPersonas] = useState<PersonaProfile[]>(() => loadPersonas());
+  const [activePersonaId, setActivePersonaId] = useState<string>(() => loadActivePersonaId());
+  const [slashCommands, setSlashCommands] = useState<SlashCommand[]>(() => loadSlashCommands());
+  const [agentSettings, setAgentSettings] = useState<AgentModeSettings>(() => loadAgentSettings());
+  const [appearance, setAppearance] = useState<AppearanceSettings>(() => loadAppearance());
+  const [toolSettings, setToolSettings] = useState<ToolSettings>(() => loadToolSettings());
+  // Read Supabase credentials exclusively from build-time env vars (never localStorage or UI)
+  const supabaseConfig = useMemo(() => loadSupabaseConfig(), []);
+  const [securitySettings, setSecuritySettings] = useState<SecuritySettings>(() => loadSecuritySettings());
+
+  // Selected Endpoint & Model for new chats / current session
+  const defaultEp = useMemo(
+    () => endpoints.find((e) => e.useForNewChats) ?? endpoints[0],
+    [endpoints]
+  );
+  const [selectedEndpointId, setSelectedEndpointId] = useState<string>(
+    () => defaultEp?.id ?? ''
+  );
+  const [selectedModelId, setSelectedModelId] = useState<string>(
+    () => defaultEp?.defaultModel ?? ''
+  );
+  const [pendingFolderId, setPendingFolderId] = useState<string | null>(null);
+
+  // Ephemeral UI State
+  const [isLocked, setIsLocked] = useState<boolean>(() => {
+    const sec = loadSecuritySettings();
+    return Boolean(sec.pinEnabled && sec.pinHash && sec.pinSalt);
+  });
+  const [inputValue, setInputValue] = useState('');
+  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('endpoints');
+  const [quickUrlOpen, setQuickUrlOpen] = useState(false);
+  const [activeArtifact, setActiveArtifact] = useState<ArtifactPreview | null>(null);
+  const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null);
+  const [isRedesigning, setIsRedesigning] = useState(false);
+  const [isCompacting, setIsCompacting] = useState(false);
+  const [lastSuccessAt, setLastSuccessAt] = useState<number | null>(null);
+  const [pendingPreview, setPendingPreview] = useState<PendingAgentPreview | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const isNearBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const touchStartYRef = useRef<number | null>(null);
+  const programmaticScrollRef = useRef(false);
+  const initialCloudPullDoneRef = useRef(false);
+
+  // Persist to localStorage
+  useEffect(() => saveEndpoints(endpoints), [endpoints]);
+  useEffect(() => saveFolders(folders), [folders]);
+  useEffect(() => saveChats(chats), [chats]);
+  useEffect(() => saveActiveChatId(activeChatId), [activeChatId]);
+  useEffect(() => saveMemories(memories), [memories]);
+  useEffect(() => savePersonas(personas), [personas]);
+  useEffect(() => saveActivePersonaId(activePersonaId), [activePersonaId]);
+  useEffect(() => saveSlashCommands(slashCommands), [slashCommands]);
+  useEffect(() => saveAgentSettings(agentSettings), [agentSettings]);
+  useEffect(() => saveAppearance(appearance), [appearance]);
+  useEffect(() => saveToolSettings(toolSettings), [toolSettings]);
+  useEffect(() => saveSecuritySettings(securitySettings), [securitySettings]);
+
+  // Apply Dark / Light theme class to <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (appearance.theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [appearance.theme]);
+
+  const addToast = useCallback((type: 'success' | 'error' | 'info', message: string) => {
+    const id = createId('toast');
+    setToasts((prev) => [...prev.slice(-3), { id, type, message }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3600);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Silent initial background pull from Supabase when env vars are configured
+  useEffect(() => {
+    if (initialCloudPullDoneRef.current) return;
+    if (!isSupabaseConfigured(supabaseConfig)) return;
+    initialCloudPullDoneRef.current = true;
+    void (async () => {
+      const res = await pullAllFromSupabase(supabaseConfig);
+      if (!res.ok) return;
+      const d = res.data;
+      if (d.endpoints && d.endpoints.length > 0) setEndpoints(d.endpoints);
+      if (d.folders && d.folders.length > 0) {
+        const cleanedFolders = d.folders.filter(
+          (f) => f.id !== 'folder-general' && f.id !== 'folder-coding'
+        );
+        if (cleanedFolders.length > 0) setFolders(cleanedFolders);
+      }
+      if (d.chats && d.chats.length > 0) setChats(d.chats);
+      if (d.memories) setMemories(d.memories);
+      if (d.personas && d.personas.length > 0) setPersonas(d.personas);
+      if (d.slashCommands && d.slashCommands.length > 0) setSlashCommands(d.slashCommands);
+      if (d.agentSettings) setAgentSettings(d.agentSettings);
+      if (d.appearance) setAppearance(d.appearance);
+      if (d.toolSettings) setToolSettings(d.toolSettings);
+      if (d.securitySettings) setSecuritySettings(d.securitySettings);
+    })();
+  }, [supabaseConfig]);
+
+  // Background user settings sync to Supabase when changed
+  useEffect(() => {
+    if (!isSupabaseConfigured(supabaseConfig)) return;
+    const timer = window.setTimeout(() => {
+      void pushUserSettingsToSupabase(supabaseConfig, {
+        agentSettings,
+        appearance,
+        toolSettings,
+        securitySettings,
+      }).catch(() => {});
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [supabaseConfig, agentSettings, appearance, toolSettings, securitySettings]);
+
+  const activeChat = useMemo(
+    () => chats.find((c) => c.id === activeChatId) ?? null,
+    [chats, activeChatId]
+  );
+
+  const effectiveEndpointId = activeChat?.endpointId || selectedEndpointId || defaultEp?.id || '';
+  const activeEndpoint = useMemo(
+    () => endpoints.find((e) => e.id === effectiveEndpointId) ?? endpoints[0],
+    [endpoints, effectiveEndpointId]
+  );
+
+  const activeModelId =
+    activeChat?.modelId ||
+    selectedModelId ||
+    activeEndpoint?.defaultModel ||
+    activeEndpoint?.discoveredModels[0] ||
+    '';
+
+  const currentPersonaId = activeChat?.personaId || activePersonaId;
+  const activePersona = useMemo(
+    () => personas.find((p) => p.id === currentPersonaId) ?? personas[0],
+    [personas, currentPersonaId]
+  );
+
+  // Live Context & Token Meter calculations
+  const contextWindow = useMemo(
+    () => parseContextWindow(activeEndpoint?.contextLength),
+    [activeEndpoint?.contextLength]
+  );
+
+  const estimatedTokens = useMemo(
+    () =>
+      estimateChatTokens({
+        messages: activeChat?.messages ?? [],
+        systemPrompt: activePersona?.systemPrompt,
+        memories,
+        compactedSummary: activeChat?.compactedSummary,
+        draftText: inputValue,
+      }),
+    [activeChat, activePersona?.systemPrompt, memories, inputValue]
+  );
+
+  const syncChatAsync = useCallback(
+    (chatToSync: ChatSession) => {
+      if (!isSupabaseConfigured(supabaseConfig)) return;
+      void pushChatToSupabase(supabaseConfig, chatToSync).catch(() => {});
+    },
+    [supabaseConfig]
+  );
+
+  // Non-intrusive scroll tracking: pauses auto-scroll the instant the user scrolls upward
+  const pauseAutoScroll = useCallback(() => {
+    isNearBottomRef.current = false;
+    setShowJumpToBottom(true);
+  }, []);
+
+  const handleFeedWheel = useCallback(
+    (e: React.WheelEvent<HTMLElement>) => {
+      if (e.deltaY < 0) {
+        pauseAutoScroll();
+      }
+    },
+    [pauseAutoScroll]
+  );
+
+  const handleFeedTouchStart = useCallback((e: React.TouchEvent<HTMLElement>) => {
+    touchStartYRef.current = e.touches[0]?.clientY ?? null;
+  }, []);
+
+  const handleFeedTouchMove = useCallback(
+    (e: React.TouchEvent<HTMLElement>) => {
+      const currentY = e.touches[0]?.clientY;
+      if (
+        touchStartYRef.current !== null &&
+        typeof currentY === 'number' &&
+        currentY > touchStartYRef.current + 4
+      ) {
+        pauseAutoScroll();
+      }
+    },
+    [pauseAutoScroll]
+  );
+
+  const handleFeedTouchEnd = useCallback(() => {
+    touchStartYRef.current = null;
+  }, []);
+
+  const handleFeedScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const currentTop = el.scrollTop;
+    const distanceFromBottom = el.scrollHeight - currentTop - el.clientHeight;
+    const movedUp = currentTop < lastScrollTopRef.current - 2;
+    lastScrollTopRef.current = currentTop;
+
+    if (programmaticScrollRef.current) {
+      programmaticScrollRef.current = false;
+      return;
+    }
+
+    if (movedUp && distanceFromBottom > 24) {
+      pauseAutoScroll();
+      return;
+    }
+
+    const nearBottom = distanceFromBottom <= 80;
+    isNearBottomRef.current = nearBottom;
+    setShowJumpToBottom(!nearBottom);
+  }, [pauseAutoScroll]);
+
+  const scrollToBottomIfFollowing = useCallback(() => {
+    if (!isNearBottomRef.current) return;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    programmaticScrollRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+  }, []);
+
+  const handleJumpToBottom = useCallback(() => {
+    const el = scrollContainerRef.current;
+    isNearBottomRef.current = true;
+    setShowJumpToBottom(false);
+    if (!el) return;
+    programmaticScrollRef.current = true;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    lastScrollTopRef.current = el.scrollHeight;
+  }, []);
+
+  useEffect(() => {
+    scrollToBottomIfFollowing();
+  }, [activeChat?.messages.length, scrollToBottomIfFollowing]);
+
+  const handleStopStreaming = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setChats((prev) =>
+      prev.map((chat) => ({
+        ...chat,
+        messages: chat.messages.map((m) =>
+          m.phase ? { ...m, phase: undefined, isThinking: false } : m
+        ),
+      }))
+    );
+    setStreamingMessageId(null);
+    setIsRedesigning(false);
+  }, []);
+
+  const handleNewChat = useCallback(
+    (folderId?: string | null) => {
+      handleStopStreaming();
+      setPendingPreview(null);
+      setActiveChatId(null);
+      setPendingFolderId(folderId ?? null);
+      const ep = endpoints.find((e) => e.useForNewChats) ?? endpoints[0];
+      if (ep) {
+        setSelectedEndpointId(ep.id);
+        setSelectedModelId(ep.defaultModel || ep.discoveredModels[0] || '');
+      }
+      isNearBottomRef.current = true;
+      setShowJumpToBottom(false);
+    },
+    [endpoints, handleStopStreaming]
+  );
+
+  const handleSelectEndpointAndModel = (endpointId: string, modelId: string) => {
+    setSelectedEndpointId(endpointId);
+    setSelectedModelId(modelId);
+    if (activeChatId) {
+      setChats((prev) =>
+        prev.map((c) => {
+          if (c.id !== activeChatId) return c;
+          const updated = { ...c, endpointId, modelId };
+          syncChatAsync(updated);
+          return updated;
+        })
+      );
+    }
+  };
+
+  const handleSaveEndpoint = (saved: CustomEndpoint) => {
+    setEndpoints((prev) => {
+      const exists = prev.some((ep) => ep.id === saved.id);
+      let next = exists
+        ? prev.map((ep) => (ep.id === saved.id ? saved : ep))
+        : [...prev, saved];
+
+      if (saved.useForNewChats) {
+        next = next.map((ep) =>
+          ep.id === saved.id ? ep : { ...ep, useForNewChats: false }
+        );
+      }
+      if (saved.isFallback) {
+        next = next.map((ep) =>
+          ep.id === saved.id ? ep : { ...ep, isFallback: false }
+        );
+      }
+      if (isSupabaseConfigured(supabaseConfig)) {
+        void pushEndpointsToSupabase(supabaseConfig, next).catch(() => {});
+      }
+      return next;
+    });
+
+    if (saved.useForNewChats || saved.id === selectedEndpointId || !selectedEndpointId) {
+      setSelectedEndpointId(saved.id);
+      if (saved.defaultModel) {
+        setSelectedModelId(saved.defaultModel);
+      }
+    }
+  };
+
+  const handleDeleteEndpoint = (endpointId: string) => {
+    setEndpoints((prev) => {
+      if (prev.length <= 1) return prev;
+      const next = prev.filter((ep) => ep.id !== endpointId);
+      if (endpointId === selectedEndpointId && next[0]) {
+        setSelectedEndpointId(next[0].id);
+        setSelectedModelId(next[0].defaultModel || '');
+      }
+      if (isSupabaseConfigured(supabaseConfig)) {
+        void deleteEndpointFromSupabase(supabaseConfig, endpointId).catch(() => {});
+      }
+      return next;
+    });
+    addToast('info', 'Endpoint removed.');
+  };
+
+  const markEndpointStatus = useCallback(
+    (endpointId: string, status: CustomEndpoint['status'], lastError?: string) => {
+      if (status === 'connected') {
+        setLastSuccessAt(Date.now());
+      }
+      setEndpoints((prev) =>
+        prev.map((ep) =>
+          ep.id === endpointId
+            ? { ...ep, status, lastError, lastTestedAt: Date.now() }
+            : ep
+        )
+      );
+    },
+    []
+  );
+
+  // Quietly extract new personal memories after a successful reply if Auto-Save Memories is ON
+  const runAutoMemoryExtraction = useCallback(
+    async (endpoint: CustomEndpoint, modelId: string, latestUserPrompt: string) => {
+      if (!agentSettings.autoSaveMemories) return;
+      const newFacts = await extractNewMemories({
+        endpoint,
+        modelId,
+        userMessage: latestUserPrompt,
+        existingMemories: memories,
+      });
+      if (newFacts.length === 0) return;
+      const now = Date.now();
+      const created: MemoryItem[] = newFacts.map((fact) => ({
+        id: createId('mem'),
+        content: fact,
+        category: 'auto',
+        enabled: true,
+        createdAt: now,
+        updatedAt: now,
+      }));
+      setMemories((prev) => {
+        const next = [...created, ...prev];
+        if (isSupabaseConfigured(supabaseConfig)) {
+          void pushMemoriesToSupabase(supabaseConfig, created).catch(() => {});
+        }
+        return next;
+      });
+      addToast('info', `Auto-saved ${created.length} new personal memor${created.length === 1 ? 'y' : 'ies'}.`);
+    },
+    [agentSettings.autoSaveMemories, memories, supabaseConfig, addToast]
+  );
+
+  // Step 2 core streaming handler: streams the actual answer (`stream: true`) using functional
+  // state updates by message id, automatic fallback endpoint retry, and guaranteed non-empty content.
+  const streamAssistantReply = useCallback(
+    async (params: {
+      chatId: string;
+      historyForModel: ChatMessage[];
+      assistantMessageId: string;
+      endpoint: CustomEndpoint;
+      modelId: string;
+      compactedSummary?: string;
+      latestUserPrompt?: string;
+      allowFallback?: boolean;
+    }) => {
+      const {
+        chatId,
+        historyForModel,
+        assistantMessageId,
+        endpoint,
+        modelId,
+        compactedSummary,
+        latestUserPrompt,
+        allowFallback = true,
+      } = params;
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      setStreamingMessageId(assistantMessageId);
+
+      const systemPrompt = buildSystemContextPrompt({
+        personaSystemPrompt: activePersona?.systemPrompt,
+        memories,
+        compactedSummary,
+      });
+
+      let fallbackPromise: Promise<void> | null = null;
+      let settled = false;
+
+      try {
+        await streamChatCompletion(
+          endpoint,
+          modelId,
+          historyForModel,
+          {
+            temperature: agentSettings.temperature,
+            topP: agentSettings.topP,
+            maxTokens: agentSettings.maxTokens,
+            repeatPenalty: agentSettings.repeatPenalty,
+            enableThinking: agentSettings.enableThinking,
+            systemPrompt,
+            toolSettings,
+          },
+          controller.signal,
+          {
+            onToken: ({ content, reasoning, isThinking }) => {
+              setChats((prev) =>
+                prev.map((chat) =>
+                  chat.id !== chatId
+                    ? chat
+                    : {
+                        ...chat,
+                        updatedAt: Date.now(),
+                        messages: chat.messages.map((m) =>
+                          m.id === assistantMessageId
+                            ? {
+                                ...m,
+                                content,
+                                reasoning,
+                                isThinking,
+                                phase: content ? 'streaming' : 'thinking',
+                                error: undefined,
+                              }
+                            : m
+                        ),
+                      }
+                )
+              );
+              window.requestAnimationFrame(() => scrollToBottomIfFollowing());
+            },
+            onToolCallsUpdate: (toolCalls) => {
+              setChats((prev) =>
+                prev.map((chat) =>
+                  chat.id !== chatId
+                    ? chat
+                    : {
+                        ...chat,
+                        messages: chat.messages.map((m) =>
+                          m.id === assistantMessageId
+                            ? { ...m, toolCalls, phase: 'tools' }
+                            : m
+                        ),
+                      }
+                )
+              );
+            },
+            onComplete: ({ content, reasoning, toolCalls }) => {
+              settled = true;
+              markEndpointStatus(endpoint.id, 'connected');
+              setChats((prev) =>
+                prev.map((chat) => {
+                  if (chat.id !== chatId) return chat;
+                  const updated: ChatSession = {
+                    ...chat,
+                    updatedAt: Date.now(),
+                    messages: chat.messages.map((m) =>
+                      m.id === assistantMessageId
+                        ? {
+                            ...m,
+                            content,
+                            reasoning,
+                            toolCalls: toolCalls ?? m.toolCalls,
+                            isThinking: false,
+                            phase: undefined,
+                            error: undefined,
+                          }
+                        : m
+                    ),
+                  };
+                  syncChatAsync(updated);
+                  return updated;
+                })
+              );
+              setStreamingMessageId(null);
+              abortControllerRef.current = null;
+              scrollToBottomIfFollowing();
+              if (latestUserPrompt) {
+                void runAutoMemoryExtraction(endpoint, modelId, latestUserPrompt);
+              }
+            },
+            onError: (error) => {
+              settled = true;
+              markEndpointStatus(endpoint.id, 'error', error.message);
+
+              // Automatic Fallback Endpoint switch on 404 / ERR_NGROK_3200 / network disconnect
+              const fallbackEp = allowFallback
+                ? endpoints.find((ep) => ep.isFallback && ep.id !== endpoint.id)
+                : undefined;
+              const isRecoverableConnectionFailure =
+                Boolean(error.isNgrokOffline) ||
+                error.code === 'HTTP_404' ||
+                error.code === 'ERR_NGROK_3200' ||
+                error.code === 'NETWORK_OR_CORS' ||
+                error.code === 'TIMEOUT';
+
+              if (fallbackEp && isRecoverableConnectionFailure) {
+                const fallbackModel =
+                  fallbackEp.defaultModel || fallbackEp.discoveredModels[0] || 'default';
+                addToast(
+                  'info',
+                  `${endpoint.name} unreachable — switched to fallback: ${fallbackEp.name}`
+                );
+                setSelectedEndpointId(fallbackEp.id);
+                setSelectedModelId(fallbackModel);
+                setChats((prev) =>
+                  prev.map((chat) =>
+                    chat.id !== chatId
+                      ? chat
+                      : {
+                          ...chat,
+                          endpointId: fallbackEp.id,
+                          modelId: fallbackModel,
+                          messages: chat.messages.map((m) =>
+                            m.id === assistantMessageId
+                              ? {
+                                  ...m,
+                                  phase: 'thinking',
+                                  error: undefined,
+                                  endpointName: fallbackEp.name,
+                                  modelId: fallbackModel,
+                                }
+                              : m
+                          ),
+                        }
+                  )
+                );
+                fallbackPromise = streamAssistantReply({
+                  chatId,
+                  historyForModel,
+                  assistantMessageId,
+                  endpoint: fallbackEp,
+                  modelId: fallbackModel,
+                  compactedSummary,
+                  latestUserPrompt,
+                  allowFallback: false,
+                });
+                return;
+              }
+
+              // Never leave assistant `content` silently empty when an HTTP/network error occurs
+              const errorContentFallback = `Error (${error.code}): ${error.message}`;
+              setChats((prev) =>
+                prev.map((chat) => {
+                  if (chat.id !== chatId) return chat;
+                  const updated: ChatSession = {
+                    ...chat,
+                    updatedAt: Date.now(),
+                    messages: chat.messages.map((m) =>
+                      m.id === assistantMessageId
+                        ? {
+                            ...m,
+                            content: m.content.trim() ? m.content : errorContentFallback,
+                            isThinking: false,
+                            phase: undefined,
+                            error,
+                          }
+                        : m
+                    ),
+                  };
+                  syncChatAsync(updated);
+                  return updated;
+                })
+              );
+              setStreamingMessageId(null);
+              abortControllerRef.current = null;
+            },
+          }
+        );
+
+        if (fallbackPromise) {
+          await fallbackPromise;
+        }
+      } catch (err) {
+        if (!controller.signal.aborted && !settled) {
+          const msg = err instanceof Error ? err.message : 'Unexpected streaming error.';
+          setChats((prev) =>
+            prev.map((chat) => {
+              if (chat.id !== chatId) return chat;
+              const updated: ChatSession = {
+                ...chat,
+                updatedAt: Date.now(),
+                messages: chat.messages.map((m) =>
+                  m.id === assistantMessageId
+                    ? {
+                        ...m,
+                        content: m.content.trim() ? m.content : `Error (UNEXPECTED): ${msg}`,
+                        isThinking: false,
+                        phase: undefined,
+                        error: { code: 'UNEXPECTED', message: msg },
+                      }
+                    : m
+                ),
+              };
+              syncChatAsync(updated);
+              return updated;
+            })
+          );
+          setStreamingMessageId(null);
+          abortControllerRef.current = null;
+        }
+      }
+    },
+    [
+      activePersona?.systemPrompt,
+      memories,
+      agentSettings.temperature,
+      agentSettings.topP,
+      agentSettings.maxTokens,
+      agentSettings.repeatPenalty,
+      agentSettings.enableThinking,
+      toolSettings,
+      markEndpointStatus,
+      scrollToBottomIfFollowing,
+      syncChatAsync,
+      runAutoMemoryExtraction,
+      endpoints,
+      addToast,
+    ]
+  );
+
+  // Commits user + assistant placeholder messages into state and streams Step 2 response
+  const commitAndStream = useCallback(
+    async (params: {
+      rawUserText: string;
+      promptToSend: string;
+      wasOptimized: boolean;
+      targetChatId: string | null;
+      editingUserMessageId?: string;
+      attachments?: FileAttachment[];
+    }) => {
+      const {
+        rawUserText,
+        promptToSend,
+        wasOptimized,
+        targetChatId,
+        editingUserMessageId,
+        attachments,
+      } = params;
+      if (!activeEndpoint) {
+        addToast('error', 'Please add an endpoint in Settings first.');
+        setSettingsTab('endpoints');
+        setSettingsOpen(true);
+        return;
+      }
+
+      const now = Date.now();
+      const userMessage: ChatMessage = {
+        id: createId('msg-u'),
+        role: 'user',
+        content: rawUserText,
+        optimizedPrompt: wasOptimized ? promptToSend : undefined,
+        promptUsed: promptToSend,
+        attachments,
+        createdAt: now,
+      };
+      const assistantMessage: ChatMessage = {
+        id: createId('msg-a'),
+        role: 'assistant',
+        content: '',
+        reasoning: '',
+        isThinking: false,
+        phase: 'thinking',
+        originalPrompt: wasOptimized ? rawUserText : undefined,
+        optimizedPrompt: wasOptimized ? promptToSend : undefined,
+        promptUsed: promptToSend,
+        endpointName: activeEndpoint.name,
+        modelId: activeModelId || activeEndpoint.defaultModel,
+        createdAt: now + 1,
+      };
+
+      let finalChatId = targetChatId;
+      let historyForModel: ChatMessage[] = [];
+      let compactedSummary: string | undefined;
+
+      if (finalChatId && chats.some((c) => c.id === finalChatId)) {
+        const existing = chats.find((c) => c.id === finalChatId)!;
+        compactedSummary = existing.compactedSummary;
+        let baseMessages = existing.messages;
+        if (editingUserMessageId) {
+          const editIdx = baseMessages.findIndex((m) => m.id === editingUserMessageId);
+          if (editIdx !== -1) {
+            baseMessages = baseMessages.slice(0, editIdx);
+          }
+        }
+        historyForModel = [...baseMessages, userMessage];
+        setChats((prev) =>
+          prev.map((c) =>
+            c.id === finalChatId
+              ? {
+                  ...c,
+                  endpointId: activeEndpoint.id,
+                  modelId: activeModelId || activeEndpoint.defaultModel,
+                  personaId: currentPersonaId,
+                  updatedAt: now,
+                  messages: [...baseMessages, userMessage, assistantMessage],
+                }
+              : c
+          )
+        );
+      } else {
+        finalChatId = createId('chat');
+        const newSession: ChatSession = {
+          id: finalChatId,
+          title: generateChatTitle(rawUserText),
+          endpointId: activeEndpoint.id,
+          modelId: activeModelId || activeEndpoint.defaultModel,
+          folderId: pendingFolderId,
+          personaId: currentPersonaId,
+          createdAt: now,
+          updatedAt: now,
+          messages: [userMessage, assistantMessage],
+        };
+        historyForModel = [userMessage];
+        setChats((prev) => [newSession, ...prev]);
+        setActiveChatId(finalChatId);
+        setPendingFolderId(null);
+      }
+
+      await streamAssistantReply({
+        chatId: finalChatId,
+        historyForModel,
+        assistantMessageId: assistantMessage.id,
+        endpoint: activeEndpoint,
+        modelId: activeModelId || activeEndpoint.defaultModel,
+        compactedSummary,
+        latestUserPrompt: rawUserText,
+      });
+    },
+    [
+      activeEndpoint,
+      activeModelId,
+      addToast,
+      chats,
+      currentPersonaId,
+      streamAssistantReply,
+      pendingFolderId,
+    ]
+  );
+
+  // Entry point when user presses Send (Agent OFF, Prompt Optimizer, or Autonomous Loop)
+  const handleSendMessage = useCallback(
+    async (
+      rawText: string,
+      editingUserMessageId?: string,
+      attachments?: FileAttachment[]
+    ) => {
+      const trimmed = rawText.trim();
+      if ((!trimmed && (!attachments || attachments.length === 0)) || streamingMessageId || isRedesigning) {
+        return;
+      }
+
+      if (!activeEndpoint) {
+        addToast('error', 'Configure an endpoint in Settings to start chatting.');
+        setSettingsTab('endpoints');
+        setSettingsOpen(true);
+        return;
+      }
+
+      const resolvedModelId = activeModelId || activeEndpoint.defaultModel;
+      setInputValue('');
+      setPendingPreview(null);
+      isNearBottomRef.current = true;
+      setShowJumpToBottom(false);
+
+      // Direct send when Agent Mode is OFF
+      if (!agentSettings.enabled) {
+        await commitAndStream({
+          rawUserText: trimmed,
+          promptToSend: trimmed,
+          wasOptimized: false,
+          targetChatId: activeChatId,
+          editingUserMessageId,
+          attachments,
+        });
+        return;
+      }
+
+      // === FEATURE 1: AUTONOMOUS AGENT LOOP (Plan -> Execute -> Synthesize) ===
+      if (agentSettings.mode === 'autonomous-loop') {
+        const now = Date.now();
+        const userMessageId = createId('msg-u');
+        const assistantMessageId = createId('msg-a');
+
+        const existingChat = activeChatId ? chats.find((c) => c.id === activeChatId) : undefined;
+        let priorMessages: ChatMessage[] = existingChat ? existingChat.messages : [];
+        if (existingChat && editingUserMessageId) {
+          const editIdx = priorMessages.findIndex((m) => m.id === editingUserMessageId);
+          if (editIdx !== -1) priorMessages = priorMessages.slice(0, editIdx);
+        }
+
+        const userMessage: ChatMessage = {
+          id: userMessageId,
+          role: 'user',
+          content: trimmed,
+          promptUsed: trimmed,
+          attachments,
+          createdAt: now,
+        };
+        const placeholderAssistant: ChatMessage = {
+          id: assistantMessageId,
+          role: 'assistant',
+          content: '',
+          reasoning: '',
+          isThinking: false,
+          phase: 'planning',
+          promptUsed: trimmed,
+          autonomousSteps: [],
+          endpointName: activeEndpoint.name,
+          modelId: resolvedModelId,
+          createdAt: now + 1,
+        };
+
+        const targetChatId = existingChat ? existingChat.id : createId('chat');
+        if (existingChat) {
+          setChats((prev) =>
+            prev.map((c) =>
+              c.id === targetChatId
+                ? {
+                    ...c,
+                    endpointId: activeEndpoint.id,
+                    modelId: resolvedModelId,
+                    updatedAt: now,
+                    messages: [...priorMessages, userMessage, placeholderAssistant],
+                  }
+                : c
+            )
+          );
+        } else {
+          setChats((prev) => [
+            {
+              id: targetChatId,
+              title: generateChatTitle(trimmed),
+              endpointId: activeEndpoint.id,
+              modelId: resolvedModelId,
+              folderId: pendingFolderId,
+              personaId: currentPersonaId,
+              createdAt: now,
+              updatedAt: now,
+              messages: [userMessage, placeholderAssistant],
+            },
+            ...prev,
+          ]);
+          setActiveChatId(targetChatId);
+          setPendingFolderId(null);
+        }
+
+        const loopController = new AbortController();
+        abortControllerRef.current = loopController;
+        setStreamingMessageId(assistantMessageId);
+
+        const updateStepsOnMessage = (
+          steps: AutonomousStep[],
+          phase: ChatMessage['phase'] = 'executing'
+        ) => {
+          setChats((prev) =>
+            prev.map((c) =>
+              c.id !== targetChatId
+                ? c
+                : {
+                    ...c,
+                    messages: c.messages.map((m) =>
+                      m.id === assistantMessageId ? { ...m, autonomousSteps: [...steps], phase } : m
+                    ),
+                  }
+            )
+          );
+        };
+
+        // Step A: Plan
+        const planRes = await planAutonomousSteps(
+          activeEndpoint,
+          resolvedModelId,
+          trimmed,
+          loopController.signal
+        );
+
+        if (!planRes.ok && planRes.aborted) {
+          handleStopStreaming();
+          return;
+        }
+
+        const stepTitles = planRes.ok
+          ? planRes.steps
+          : ['Analyze the request carefully', 'Formulate the final solution'];
+
+        const steps: AutonomousStep[] = stepTitles.map((title, idx) => ({
+          id: createId(`step-${idx + 1}`),
+          index: idx + 1,
+          title,
+          status: 'pending',
+        }));
+        updateStepsOnMessage(steps, 'executing');
+
+        // Step B: Execute each planned step sequentially
+        const completedFindings: Array<{ title: string; output: string }> = [];
+        for (let i = 0; i < steps.length; i += 1) {
+          if (loopController.signal.aborted) {
+            handleStopStreaming();
+            return;
+          }
+          steps[i] = { ...steps[i], status: 'running' };
+          updateStepsOnMessage(steps, 'executing');
+
+          const stepRes = await executeAutonomousStep({
+            endpoint: activeEndpoint,
+            modelId: resolvedModelId,
+            userGoal: trimmed,
+            stepTitle: steps[i].title,
+            stepIndex: i + 1,
+            totalSteps: steps.length,
+            priorFindings: completedFindings,
+            signal: loopController.signal,
+          });
+
+          if (!stepRes.ok && stepRes.aborted) {
+            handleStopStreaming();
+            return;
+          }
+
+          if (stepRes.ok) {
+            steps[i] = { ...steps[i], status: 'done', output: stepRes.output };
+            completedFindings.push({ title: steps[i].title, output: stepRes.output });
+          } else {
+            steps[i] = { ...steps[i], status: 'error', output: stepRes.error.message };
+          }
+          updateStepsOnMessage(steps, 'executing');
+        }
+
+        // Step C: Synthesize final streamed response using step scratchpad
+        if (loopController.signal.aborted) {
+          handleStopStreaming();
+          return;
+        }
+        updateStepsOnMessage(steps, 'thinking');
+        const synthesisPrompt =
+          completedFindings.length > 0
+            ? `${trimmed}\n\nSynthesize a clear, complete final response based on these verified step findings:\n${completedFindings
+                .map((f, idx) => `Step ${idx + 1} (${f.title}):\n${f.output}`)
+                .join('\n\n')}`
+            : trimmed;
+
+        const synthesisUserMsg: ChatMessage = {
+          ...userMessage,
+          promptUsed: synthesisPrompt,
+        };
+
+        await streamAssistantReply({
+          chatId: targetChatId,
+          historyForModel: [...priorMessages, synthesisUserMsg],
+          assistantMessageId,
+          endpoint: activeEndpoint,
+          modelId: resolvedModelId,
+          compactedSummary: existingChat?.compactedSummary,
+          latestUserPrompt: trimmed,
+        });
+        return;
+      }
+
+      // === PROMPT OPTIMIZER: PREVIEW & EDIT MODE ===
+      if (agentSettings.executionMode === 'preview-edit') {
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+        setIsRedesigning(true);
+
+        const redesign = await runAgentPromptRedesign(
+          activeEndpoint,
+          resolvedModelId,
+          trimmed,
+          agentSettings,
+          controller.signal
+        );
+
+        setIsRedesigning(false);
+        abortControllerRef.current = null;
+
+        if (!redesign.ok && redesign.aborted) {
+          return;
+        }
+
+        if (!redesign.ok) {
+          addToast('info', 'Prompt optimization unavailable — sending your original prompt.');
+          await commitAndStream({
+            rawUserText: trimmed,
+            promptToSend: trimmed,
+            wasOptimized: false,
+            targetChatId: activeChatId,
+            editingUserMessageId,
+            attachments,
+          });
+          return;
+        }
+
+        setPendingPreview({
+          originalPrompt: trimmed,
+          optimizedPrompt: redesign.optimizedPrompt,
+          chatId: activeChatId,
+          editingUserMessageId,
+          attachments,
+        });
+        return;
+      }
+
+      // === PROMPT OPTIMIZER: AUTO-SEND 2-STEP PIPELINE (Guaranteed Step 1 -> Step 2) ===
+      const now = Date.now();
+      const userMessageId = createId('msg-u');
+      const assistantMessageId = createId('msg-a');
+
+      const existingChat = activeChatId ? chats.find((c) => c.id === activeChatId) : undefined;
+      let priorMessages: ChatMessage[] = existingChat ? existingChat.messages : [];
+      if (existingChat && editingUserMessageId) {
+        const editIdx = priorMessages.findIndex((m) => m.id === editingUserMessageId);
+        if (editIdx !== -1) {
+          priorMessages = priorMessages.slice(0, editIdx);
+        }
+      }
+
+      const initialUserMessage: ChatMessage = {
+        id: userMessageId,
+        role: 'user',
+        content: trimmed,
+        promptUsed: trimmed,
+        attachments,
+        createdAt: now,
+      };
+      const placeholderAssistant: ChatMessage = {
+        id: assistantMessageId,
+        role: 'assistant',
+        content: '',
+        reasoning: '',
+        isThinking: false,
+        phase: 'optimizing',
+        promptUsed: trimmed,
+        endpointName: activeEndpoint.name,
+        modelId: resolvedModelId,
+        createdAt: now + 1,
+      };
+
+      const targetChatId = existingChat ? existingChat.id : createId('chat');
+      if (existingChat) {
+        setChats((prev) =>
+          prev.map((c) =>
+            c.id === targetChatId
+              ? {
+                  ...c,
+                  endpointId: activeEndpoint.id,
+                  modelId: resolvedModelId,
+                  updatedAt: now,
+                  messages: [...priorMessages, initialUserMessage, placeholderAssistant],
+                }
+              : c
+          )
+        );
+      } else {
+        setChats((prev) => [
+          {
+            id: targetChatId,
+            title: generateChatTitle(trimmed),
+            endpointId: activeEndpoint.id,
+            modelId: resolvedModelId,
+            folderId: pendingFolderId,
+            personaId: currentPersonaId,
+            createdAt: now,
+            updatedAt: now,
+            messages: [initialUserMessage, placeholderAssistant],
+          },
+          ...prev,
+        ]);
+        setActiveChatId(targetChatId);
+        setPendingFolderId(null);
+      }
+
+      setStreamingMessageId(assistantMessageId);
+      setIsRedesigning(true);
+
+      const step1Controller = new AbortController();
+      abortControllerRef.current = step1Controller;
+
+      // === Step 1 (Isolated Prompt Rewrite — stream: false, returns plain string only) ===
+      let optimizedText = '';
+      try {
+        optimizedText = await optimizePrompt({
+          endpoint: activeEndpoint,
+          modelId: resolvedModelId,
+          rawText: trimmed,
+          agentSettings,
+          signal: step1Controller.signal,
+        });
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          handleStopStreaming();
+          return;
+        }
+        // Any non-abort error automatically falls back to raw prompt so Step 2 always runs
+        optimizedText = '';
+      } finally {
+        setIsRedesigning(false);
+      }
+
+      if (step1Controller.signal.aborted) {
+        handleStopStreaming();
+        return;
+      }
+
+      const cleanedOptimized = optimizedText.trim();
+      const finalPrompt = cleanedOptimized || trimmed;
+      const wasOptimized = Boolean(cleanedOptimized);
+
+      // Save Step 1 output ONLY to metadata (`optimizedPrompt`) — NEVER to `assistantMessage.content`
+      setChats((prev) =>
+        prev.map((c) =>
+          c.id !== targetChatId
+            ? c
+            : {
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) => {
+                  if (m.id === userMessageId) {
+                    return {
+                      ...m,
+                      optimizedPrompt: wasOptimized ? cleanedOptimized : undefined,
+                      promptUsed: finalPrompt,
+                    };
+                  }
+                  if (m.id === assistantMessageId) {
+                    return {
+                      ...m,
+                      content: '',
+                      phase: 'thinking',
+                      originalPrompt: wasOptimized ? trimmed : undefined,
+                      optimizedPrompt: wasOptimized ? cleanedOptimized : undefined,
+                      promptUsed: finalPrompt,
+                    };
+                  }
+                  return m;
+                }),
+              }
+        )
+      );
+
+      // === Step 2 (Guaranteed Final Answer — stream: true with normal system prompt + history) ===
+      const finalUserMessage: ChatMessage = {
+        ...initialUserMessage,
+        optimizedPrompt: wasOptimized ? cleanedOptimized : undefined,
+        promptUsed: finalPrompt,
+      };
+      const historyForModel = [...priorMessages, finalUserMessage];
+
+      await streamAssistantReply({
+        chatId: targetChatId,
+        historyForModel,
+        assistantMessageId,
+        endpoint: activeEndpoint,
+        modelId: resolvedModelId,
+        compactedSummary: existingChat?.compactedSummary,
+        latestUserPrompt: trimmed,
+      });
+    },
+    [
+      activeChatId,
+      activeEndpoint,
+      activeModelId,
+      addToast,
+      agentSettings,
+      chats,
+      commitAndStream,
+      currentPersonaId,
+      streamAssistantReply,
+      handleStopStreaming,
+      isRedesigning,
+      pendingFolderId,
+      streamingMessageId,
+    ]
+  );
+
+  const handleApprovePreview = async (promptToSend: string, useOriginal: boolean) => {
+    if (!pendingPreview) return;
+    const snap = pendingPreview;
+    setPendingPreview(null);
+    isNearBottomRef.current = true;
+    setShowJumpToBottom(false);
+    await commitAndStream({
+      rawUserText: snap.originalPrompt,
+      promptToSend,
+      wasOptimized: !useOriginal,
+      targetChatId: snap.chatId,
+      editingUserMessageId: snap.editingUserMessageId,
+      attachments: snap.attachments,
+    });
+  };
+
+  const handleRegenerate = async (assistantMessageId: string) => {
+    if (!activeChat || !activeEndpoint || streamingMessageId || isRedesigning) return;
+    const idx = activeChat.messages.findIndex((m) => m.id === assistantMessageId);
+    if (idx <= 0) return;
+
+    isNearBottomRef.current = true;
+    setShowJumpToBottom(false);
+    const historyUpToUser = activeChat.messages.slice(0, idx);
+    const prevAssistant = activeChat.messages[idx];
+
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id !== activeChat.id
+          ? c
+          : {
+              ...c,
+              updatedAt: Date.now(),
+              messages: c.messages.map((m) =>
+                m.id === assistantMessageId
+                  ? {
+                      ...m,
+                      content: '',
+                      reasoning: '',
+                      isThinking: false,
+                      phase: 'thinking',
+                      error: undefined,
+                      endpointName: activeEndpoint.name,
+                      modelId: activeModelId || activeEndpoint.defaultModel,
+                    }
+                  : m
+              ),
+            }
+      )
+    );
+
+    await streamAssistantReply({
+      chatId: activeChat.id,
+      historyForModel: historyUpToUser,
+      assistantMessageId: prevAssistant.id,
+      endpoint: activeEndpoint,
+      modelId: activeModelId || activeEndpoint.defaultModel,
+      compactedSummary: activeChat.compactedSummary,
+    });
+  };
+
+  // Feature #12: Fork conversation from any message
+  const handleForkFromMessage = (messageId: string) => {
+    if (!activeChat) return;
+    const idx = activeChat.messages.findIndex((m) => m.id === messageId);
+    if (idx === -1) return;
+
+    const now = Date.now();
+    const clonedMessages: ChatMessage[] = activeChat.messages
+      .slice(0, idx + 1)
+      .map((m, i) => ({
+        ...m,
+        id: createId(m.role === 'user' ? 'msg-u' : 'msg-a'),
+        createdAt: now + i,
+      }));
+
+    const forkedChat: ChatSession = {
+      id: createId('chat'),
+      title: `Branch: ${activeChat.title.replace(/^Branch:\s*/i, '')}`.slice(0, 48),
+      endpointId: activeChat.endpointId,
+      modelId: activeChat.modelId,
+      folderId: activeChat.folderId ?? null,
+      personaId: activeChat.personaId,
+      compactedSummary: activeChat.compactedSummary,
+      messages: clonedMessages,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    setChats((prev) => [forkedChat, ...prev]);
+    setActiveChatId(forkedChat.id);
+    syncChatAsync(forkedChat);
+    addToast('success', 'Branched conversation into a new chat.');
+  };
+
+  // Feature #8: Compact Chat History using active Custom Endpoint
+  const handleCompactChat = async () => {
+    if (!activeChat || !activeEndpoint || isCompacting || streamingMessageId) return;
+    if (activeChat.messages.length < 4) {
+      addToast('info', 'Chat needs at least 4 messages before compacting.');
+      return;
+    }
+
+    setIsCompacting(true);
+    const keepRecentCount = 2;
+    const olderMessages = activeChat.messages.slice(0, -keepRecentCount);
+    const recentMessages = activeChat.messages.slice(-keepRecentCount);
+
+    const res = await compactConversationHistory({
+      endpoint: activeEndpoint,
+      modelId: activeModelId || activeEndpoint.defaultModel,
+      existingSummary: activeChat.compactedSummary,
+      messagesToCompact: olderMessages,
+    });
+    setIsCompacting(false);
+
+    if (!res.ok) {
+      addToast('error', `Compaction failed: ${res.error}`);
+      return;
+    }
+
+    setChats((prev) =>
+      prev.map((c) => {
+        if (c.id !== activeChat.id) return c;
+        const updated: ChatSession = {
+          ...c,
+          compactedSummary: res.summary,
+          messages: recentMessages,
+          updatedAt: Date.now(),
+        };
+        syncChatAsync(updated);
+        return updated;
+      })
+    );
+    addToast('success', `Compacted ${olderMessages.length} older messages into a memory recap.`);
+  };
+
+  const handleEditUserMessage = (messageId: string, newText: string) => {
+    void handleSendMessage(newText, messageId);
+  };
+
+  const handleCopyText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      addToast('success', 'Copied to clipboard.');
+    } catch {
+      addToast('info', 'Clipboard access unavailable in this context.');
+    }
+  };
+
+  const handleDeleteChat = (chatId: string) => {
+    setChats((prev) => prev.filter((c) => c.id !== chatId));
+    if (activeChatId === chatId) {
+      handleStopStreaming();
+      setActiveChatId(null);
+    }
+    if (isSupabaseConfigured(supabaseConfig)) {
+      void deleteChatFromSupabase(supabaseConfig, chatId).catch(() => {});
+    }
+    addToast('info', 'Chat deleted.');
+  };
+
+  const handleRenameChat = (chatId: string, newTitle: string) => {
+    setChats((prev) =>
+      prev.map((c) => {
+        if (c.id !== chatId) return c;
+        const updated = { ...c, title: newTitle, updatedAt: Date.now() };
+        syncChatAsync(updated);
+        return updated;
+      })
+    );
+  };
+
+  const handleTogglePinChat = (chatId: string) => {
+    setChats((prev) =>
+      prev.map((c) => {
+        if (c.id !== chatId) return c;
+        const updated = { ...c, pinned: !c.pinned };
+        syncChatAsync(updated);
+        return updated;
+      })
+    );
+  };
+
+  const handleMoveChatToFolder = (chatId: string, folderId: string | null) => {
+    setChats((prev) =>
+      prev.map((c) => {
+        if (c.id !== chatId) return c;
+        const updated = { ...c, folderId };
+        syncChatAsync(updated);
+        return updated;
+      })
+    );
+  };
+
+  const handleCreateFolder = (name: string) => {
+    const newFolder: ChatFolder = {
+      id: createId('folder'),
+      name,
+      createdAt: Date.now(),
+    };
+    setFolders((prev) => {
+      const next = [...prev, newFolder];
+      if (isSupabaseConfigured(supabaseConfig)) {
+        void pushFoldersToSupabase(supabaseConfig, [newFolder]).catch(() => {});
+      }
+      return next;
+    });
+    addToast('success', `Created folder "${name}".`);
+  };
+
+  const handleDeleteFolder = (folderId: string) => {
+    setFolders((prev) => prev.filter((f) => f.id !== folderId));
+    setChats((prev) =>
+      prev.map((c) => (c.folderId === folderId ? { ...c, folderId: null } : c))
+    );
+    if (isSupabaseConfigured(supabaseConfig)) {
+      void deleteFolderFromSupabase(supabaseConfig, folderId).catch(() => {});
+    }
+    addToast('info', 'Folder deleted.');
+  };
+
+  const handleAddMemory = (content: string, category: string) => {
+    const now = Date.now();
+    const mem: MemoryItem = {
+      id: createId('mem'),
+      content,
+      category,
+      enabled: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setMemories((prev) => [mem, ...prev]);
+    if (isSupabaseConfigured(supabaseConfig)) {
+      void pushMemoriesToSupabase(supabaseConfig, [mem]).catch(() => {});
+    }
+    addToast('success', 'Memory added.');
+  };
+
+  const handleUpdateMemory = (memory: MemoryItem) => {
+    setMemories((prev) => prev.map((m) => (m.id === memory.id ? memory : m)));
+    if (isSupabaseConfigured(supabaseConfig)) {
+      void pushMemoriesToSupabase(supabaseConfig, [memory]).catch(() => {});
+    }
+  };
+
+  const handleDeleteMemory = (id: string) => {
+    setMemories((prev) => prev.filter((m) => m.id !== id));
+    if (isSupabaseConfigured(supabaseConfig)) {
+      void deleteMemoryFromSupabase(supabaseConfig, id).catch(() => {});
+    }
+  };
+
+  const handleSelectPersona = (persona: PersonaProfile) => {
+    setActivePersonaId(persona.id);
+    setAgentSettings((prev) => ({ ...prev, temperature: persona.temperature }));
+    if (activeChatId) {
+      setChats((prev) =>
+        prev.map((c) => {
+          if (c.id !== activeChatId) return c;
+          const updated = { ...c, personaId: persona.id };
+          syncChatAsync(updated);
+          return updated;
+        })
+      );
+    }
+    addToast('info', `Persona: ${persona.name} (Temp ${persona.temperature.toFixed(2)})`);
+  };
+
+  const handleCreatePersona = (data: Omit<PersonaProfile, 'id'>) => {
+    const persona: PersonaProfile = { ...data, id: createId('persona') };
+    setPersonas((prev) => [...prev, persona]);
+    setActivePersonaId(persona.id);
+    setAgentSettings((prev) => ({ ...prev, temperature: persona.temperature }));
+    if (isSupabaseConfigured(supabaseConfig)) {
+      void pushPersonasToSupabase(supabaseConfig, [persona]).catch(() => {});
+    }
+    addToast('success', `Created persona "${persona.name}".`);
+  };
+
+  const handleDeletePersona = (personaId: string) => {
+    setPersonas((prev) => prev.filter((p) => p.id !== personaId));
+    if (activePersonaId === personaId) setActivePersonaId('persona-default');
+    if (isSupabaseConfigured(supabaseConfig)) {
+      void deletePersonaFromSupabase(supabaseConfig, personaId).catch(() => {});
+    }
+  };
+
+  const handleAddSlashCommand = (data: Omit<SlashCommand, 'id'>) => {
+    const cmd: SlashCommand = { ...data, id: createId('cmd') };
+    setSlashCommands((prev) => [...prev, cmd]);
+    if (isSupabaseConfigured(supabaseConfig)) {
+      void pushSlashCommandsToSupabase(supabaseConfig, [cmd]).catch(() => {});
+    }
+    addToast('success', `Added command ${cmd.trigger}`);
+  };
+
+  const handleDeleteSlashCommand = (id: string) => {
+    setSlashCommands((prev) => prev.filter((c) => c.id !== id));
+    if (isSupabaseConfigured(supabaseConfig)) {
+      void deleteSlashCommandFromSupabase(supabaseConfig, id).catch(() => {});
+    }
+  };
+
+  const handleToggleTool = (toolId: ToolId) => {
+    setToolSettings((prev) => ({
+      ...prev,
+      enabledTools: {
+        ...prev.enabledTools,
+        [toolId]: !prev.enabledTools[toolId],
+      },
+    }));
+  };
+
+  const handleImportBackup = (data: BackupPayload) => {
+    setEndpoints(data.endpoints);
+    setChats(data.chats);
+    if (data.folders) setFolders(data.folders);
+    if (data.memories) setMemories(data.memories);
+    if (data.personas) setPersonas(data.personas);
+    if (data.slashCommands) setSlashCommands(data.slashCommands);
+    setAgentSettings(data.agentSettings);
+    setAppearance(data.appearance);
+    if (data.toolSettings) setToolSettings(data.toolSettings);
+    setActiveChatId(data.chats[0]?.id ?? null);
+    const nextEp = data.endpoints.find((e) => e.useForNewChats) ?? data.endpoints[0];
+    if (nextEp) {
+      setSelectedEndpointId(nextEp.id);
+      setSelectedModelId(nextEp.defaultModel || '');
+    }
+  };
+
+  const lastAssistantId = useMemo(() => {
+    if (!activeChat) return null;
+    for (let i = activeChat.messages.length - 1; i >= 0; i -= 1) {
+      if (activeChat.messages[i].role === 'assistant') {
+        return activeChat.messages[i].id;
+      }
+    }
+    return null;
+  }, [activeChat]);
+
+  const isBusy = Boolean(streamingMessageId) || isRedesigning;
+
+  // Full-screen PIN Lock gate when enabled
+  if (isLocked && securitySettings.pinEnabled && securitySettings.pinHash) {
+    return (
+      <PinLockScreen
+        pinHash={securitySettings.pinHash}
+        pinSalt={securitySettings.pinSalt}
+        onUnlock={() => setIsLocked(false)}
+      />
+    );
+  }
+
+  return (
+    <div className="h-[100dvh] w-full flex overflow-hidden bg-white dark:bg-[#131314] text-[#1F1F1F] dark:text-[#E3E3E3]">
+      {/* Collapsible Left Sidebar with Folders, Pinning & Full-Text Search */}
+      <Sidebar
+        chats={chats}
+        folders={folders}
+        activeChatId={activeChatId}
+        activeEndpoint={activeEndpoint}
+        desktopCollapsed={desktopSidebarCollapsed}
+        mobileOpen={mobileSidebarOpen}
+        onToggleDesktopCollapse={() => setDesktopSidebarCollapsed((prev) => !prev)}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+        onNewChat={handleNewChat}
+        onSelectChat={(id) => {
+          handleStopStreaming();
+          setPendingPreview(null);
+          setActiveChatId(id);
+          isNearBottomRef.current = true;
+          setShowJumpToBottom(false);
+        }}
+        onRenameChat={handleRenameChat}
+        onDeleteChat={handleDeleteChat}
+        onTogglePinChat={handleTogglePinChat}
+        onMoveChatToFolder={handleMoveChatToFolder}
+        onCreateFolder={handleCreateFolder}
+        onDeleteFolder={handleDeleteFolder}
+        onOpenSettings={() => {
+          setSettingsTab('endpoints');
+          setSettingsOpen(true);
+        }}
+      />
+
+      {/* Main Chat Column */}
+      <div className="flex-1 flex flex-col min-w-0 h-full relative">
+        <TopHeader
+          endpoints={endpoints}
+          activeEndpoint={activeEndpoint}
+          activeModelId={activeModelId}
+          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+          onSelectEndpointAndModel={handleSelectEndpointAndModel}
+          onOpenSettings={() => {
+            setSettingsTab('endpoints');
+            setSettingsOpen(true);
+          }}
+        />
+
+        {/* Scrollable Chat Viewport or Empty State */}
+        <main
+          ref={scrollContainerRef}
+          onScroll={handleFeedScroll}
+          onWheel={handleFeedWheel}
+          onTouchStart={handleFeedTouchStart}
+          onTouchMove={handleFeedTouchMove}
+          onTouchEnd={handleFeedTouchEnd}
+          className="flex-1 overflow-y-auto flex flex-col"
+        >
+          {!activeChat || activeChat.messages.length === 0 ? (
+            <EmptyState
+              activeEndpoint={activeEndpoint}
+              onSelectPrompt={(prompt) => void handleSendMessage(prompt)}
+              onOpenQuickUrl={() => setQuickUrlOpen(true)}
+            />
+          ) : (
+            <div className="max-w-[780px] w-full mx-auto px-4 sm:px-6 pt-3 pb-8">
+              {activeChat.compactedSummary && (
+                <div className="mb-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/60 dark:bg-[#1E1F20]/70 px-3.5 py-2.5 text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+                  <span className="font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                    Compacted Conversation Recap:
+                  </span>{' '}
+                  <span className="whitespace-pre-wrap">{activeChat.compactedSummary}</span>
+                </div>
+              )}
+
+              {activeChat.messages.map((msg) => (
+                <MessageItem
+                  key={msg.id}
+                  message={msg}
+                  isStreaming={streamingMessageId === msg.id}
+                  isLastAssistant={msg.id === lastAssistantId}
+                  compactMode={appearance.compactMode}
+                  onCopy={handleCopyText}
+                  onEditUserMessage={handleEditUserMessage}
+                  onRegenerate={handleRegenerate}
+                  onForkFromMessage={handleForkFromMessage}
+                  onPreviewArtifact={setActiveArtifact}
+                  onOpenQuickUrl={() => setQuickUrlOpen(true)}
+                />
+              ))}
+            </div>
+          )}
+        </main>
+
+        {/* Bottom Composer Wrapper + Floating Jump-to-Bottom Button */}
+        <div className="relative shrink-0">
+          <AnimatePresence>
+            {showJumpToBottom && activeChat && activeChat.messages.length > 0 && (
+              <motion.button
+                type="button"
+                initial={{ opacity: 0, y: 8, scale: 0.92 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.92 }}
+                transition={{ duration: 0.14 }}
+                onClick={handleJumpToBottom}
+                aria-label="Jump to bottom"
+                title="Jump to bottom"
+                className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2 z-30 w-9 h-9 rounded-full bg-white dark:bg-[#282A2C] hover:bg-[#F0F4F9] dark:hover:bg-[#333537] text-[#1F1F1F] dark:text-[#E3E3E3] border border-[#DDE3EA] dark:border-[#444746] shadow-lg flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <ArrowDown className="w-4 h-4" />
+              </motion.button>
+            )}
+          </AnimatePresence>
+
+          <Composer
+            value={inputValue}
+            onChange={setInputValue}
+            onSend={(text, atts) => void handleSendMessage(text, undefined, atts)}
+            onStop={handleStopStreaming}
+            isBusy={isBusy}
+            isRedesigning={isRedesigning}
+            agentSettings={agentSettings}
+            onSetAgentMode={(enabled: boolean, mode?: AgentModeType) => {
+              setAgentSettings((prev) => {
+                const nextMode = mode ?? prev.mode;
+                addToast(
+                  'info',
+                  enabled
+                    ? `Agent Mode ON (${
+                        nextMode === 'autonomous-loop'
+                          ? 'Autonomous Loop'
+                          : prev.executionMode === 'auto-send'
+                            ? 'Prompt Optimizer'
+                            : 'Prompt Optimizer · Preview'
+                      })`
+                    : 'Agent Mode OFF'
+                );
+                return { ...prev, enabled, mode: nextMode };
+              });
+            }}
+            toolSettings={toolSettings}
+            onToggleTool={handleToggleTool}
+            onOpenToolSettings={() => {
+              setSettingsTab('tools');
+              setSettingsOpen(true);
+            }}
+            personas={personas}
+            activePersonaId={currentPersonaId}
+            onSelectPersona={handleSelectPersona}
+            onCreatePersona={handleCreatePersona}
+            onDeletePersona={handleDeletePersona}
+            slashCommands={slashCommands}
+            estimatedTokens={estimatedTokens}
+            contextWindow={contextWindow}
+            canCompact={Boolean(activeChat && activeChat.messages.length >= 4)}
+            isCompacting={isCompacting}
+            onCompactChat={() => void handleCompactChat()}
+            pendingPreview={pendingPreview}
+            onApprovePreview={handleApprovePreview}
+            onCancelPreview={() => setPendingPreview(null)}
+            onToast={addToast}
+          />
+        </div>
+      </div>
+
+      {/* Live HTML / SVG / Mermaid Artifact Canvas Panel */}
+      <CanvasPreviewPanel
+        artifact={activeArtifact}
+        isDark={appearance.theme === 'dark'}
+        onClose={() => setActiveArtifact(null)}
+      />
+
+      {/* Quick 1-Tap Mobile/Desktop Ngrok URL Updater (for error banners & empty state) */}
+      <QuickUrlPopover
+        open={quickUrlOpen}
+        endpoint={activeEndpoint}
+        onClose={() => setQuickUrlOpen(false)}
+        onUpdateEndpoint={handleSaveEndpoint}
+        onOpenFullSettings={() => {
+          setSettingsTab('endpoints');
+          setSettingsOpen(true);
+        }}
+        onToast={addToast}
+      />
+
+      {/* Hermes-Style Settings Modal */}
+      <SettingsModal
+        open={settingsOpen}
+        initialTab={settingsTab}
+        endpoints={endpoints}
+        activeEndpointId={activeEndpoint?.id ?? ''}
+        lastSuccessAt={lastSuccessAt}
+        chats={chats}
+        folders={folders}
+        memories={memories}
+        personas={personas}
+        slashCommands={slashCommands}
+        agentSettings={agentSettings}
+        appearance={appearance}
+        toolSettings={toolSettings}
+        securitySettings={securitySettings}
+        onClose={() => setSettingsOpen(false)}
+        onSaveEndpoint={handleSaveEndpoint}
+        onDeleteEndpoint={handleDeleteEndpoint}
+        onSelectEndpoint={(epId) => {
+          const ep = endpoints.find((e) => e.id === epId);
+          if (ep) {
+            handleSelectEndpointAndModel(ep.id, ep.defaultModel || ep.discoveredModels[0] || '');
+          }
+        }}
+        onResetKaggleTimer={() => {
+          setLastSuccessAt(Date.now());
+          addToast('info', 'Kaggle 40-minute session timer reset.');
+        }}
+        onUpdateAgentSettings={setAgentSettings}
+        onUpdateAppearance={setAppearance}
+        onUpdateToolSettings={setToolSettings}
+        onAddMemory={handleAddMemory}
+        onUpdateMemory={handleUpdateMemory}
+        onDeleteMemory={handleDeleteMemory}
+        onAddSlashCommand={handleAddSlashCommand}
+        onDeleteSlashCommand={handleDeleteSlashCommand}
+        onUpdateSecuritySettings={setSecuritySettings}
+        onLockNow={() => setIsLocked(true)}
+        onImportBackup={handleImportBackup}
+        onClearHistory={() => {
+          handleStopStreaming();
+          setChats([]);
+          setActiveChatId(null);
+        }}
+        onToast={addToast}
+      />
+
+      {/* Toast Notifications */}
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+    </div>
+  );
+}
