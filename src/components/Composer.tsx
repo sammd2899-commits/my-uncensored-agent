@@ -8,7 +8,6 @@ import {
   Mic,
   MicOff,
   Minimize2,
-  Paperclip,
   Pencil,
   Plus,
   Send,
@@ -26,13 +25,10 @@ import type {
   PendingAgentPreview,
   PersonaProfile,
   SlashCommand,
-  ToolId,
-  ToolSettings,
 } from '../types';
 import { computePromptSavings } from '../utils/streamParser';
 import { ACCEPTED_FILE_EXTENSIONS, parseAttachmentFile } from '../utils/fileParser';
 import { formatTokenCount } from '../utils/tokenUtils';
-import { TOOL_METADATA, hasConfiguredSearchKey } from '../services/toolsEngine';
 
 interface SpeechRecognitionLike {
   continuous: boolean;
@@ -54,9 +50,6 @@ interface ComposerProps {
   isRedesigning: boolean;
   agentSettings: AgentModeSettings;
   onSetAgentMode: (enabled: boolean, mode?: AgentModeType) => void;
-  toolSettings: ToolSettings;
-  onToggleTool: (toolId: ToolId) => void;
-  onOpenToolSettings: () => void;
   personas: PersonaProfile[];
   activePersonaId: string;
   onSelectPersona: (persona: PersonaProfile) => void;
@@ -83,9 +76,6 @@ export function Composer({
   isRedesigning,
   agentSettings,
   onSetAgentMode,
-  toolSettings,
-  onToggleTool,
-  onOpenToolSettings,
   personas,
   activePersonaId,
   onSelectPersona,
@@ -104,7 +94,6 @@ export function Composer({
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const plusPopoverRef = useRef<HTMLDivElement>(null);
   const toolsPopoverRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
@@ -112,7 +101,6 @@ export function Composer({
   const [previewDraft, setPreviewDraft] = useState('');
   const [attachments, setAttachments] = useState<FileAttachment[]>([]);
   const [parsingFile, setParsingFile] = useState(false);
-  const [plusOpen, setPlusOpen] = useState(false);
   const [creatingPersona, setCreatingPersona] = useState(false);
   const [personaName, setPersonaName] = useState('');
   const [personaDesc, setPersonaDesc] = useState('');
@@ -146,22 +134,18 @@ export function Composer({
   }, [value]);
 
   useEffect(() => {
-    if (!plusOpen && !toolsOpen) return;
+    if (!toolsOpen) return;
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (plusOpen && plusPopoverRef.current && !plusPopoverRef.current.contains(target)) {
-        setPlusOpen(false);
-        setCreatingPersona(false);
-      }
-      if (toolsOpen && toolsPopoverRef.current && !toolsPopoverRef.current.contains(target)) {
+      if (toolsPopoverRef.current && !toolsPopoverRef.current.contains(target)) {
         setToolsOpen(false);
+        setCreatingPersona(false);
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setPlusOpen(false);
-        setCreatingPersona(false);
         setToolsOpen(false);
+        setCreatingPersona(false);
       }
     };
     document.addEventListener('mousedown', handleOutside);
@@ -170,7 +154,7 @@ export function Composer({
       document.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleEsc);
     };
-  }, [plusOpen, toolsOpen]);
+  }, [toolsOpen]);
 
   // Slash command filtering when input starts with `/` and has no spaces yet
   const matchingCommands = useMemo(() => {
@@ -274,7 +258,7 @@ export function Composer({
     setPersonaPrompt('');
     setPersonaTemp(0.7);
     setCreatingPersona(false);
-    setPlusOpen(false);
+    setToolsOpen(false);
   };
 
   const handleToggleVoice = () => {
@@ -324,10 +308,8 @@ export function Composer({
     }
   };
 
-  const activeToolsCount = (Object.keys(toolSettings.enabledTools) as ToolId[]).filter(
-    (id) => toolSettings.enabledTools[id]
-  ).length;
-  const hasToolsOrAgentActive = agentSettings.enabled || activeToolsCount > 0;
+  const hasToolsOrAgentActive =
+    agentSettings.enabled || Boolean(activePersona && activePersona.id !== 'persona-default');
 
   const tokenRatio = contextWindow > 0 ? estimatedTokens / contextWindow : 0;
   const highContextUsage = tokenRatio >= 0.7;
@@ -527,46 +509,72 @@ export function Composer({
             data-testid="composer-toolbar"
             className="flex flex-nowrap items-center justify-between gap-2 pt-1.5"
           >
-            {/* Left Side: ONLY 2 compact icons (`+` and `Tools & Agent`) */}
+            {/* Left Side: ONLY 2 compact icons (`+` Attach File and `Tools & Agent`) */}
             <div className="flex flex-nowrap items-center gap-1 shrink-0">
-              {/* 1. `+` Button (Upward Popover: Attach File + Persona Selector) */}
-              <div className="relative" ref={plusPopoverRef}>
+              {/* 1. `+` Button (Direct File Attach) */}
+              <button
+                type="button"
+                disabled={parsingFile}
+                onClick={() => {
+                  setToolsOpen(false);
+                  fileInputRef.current?.click();
+                }}
+                aria-label="Attach file"
+                title="Attach file (Code, Markdown, CSV, JSON, or PDF)"
+                className="w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] disabled:opacity-50"
+              >
+                {parsingFile ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Plus className="w-4 h-4" />
+                )}
+              </button>
+
+              {/* 2. `Tools & Agent` Icon Button (Agent Mode + Personas / Profiles) */}
+              <div className="relative" ref={toolsPopoverRef}>
                 <button
                   type="button"
                   onClick={() => {
-                    setToolsOpen(false);
-                    setPlusOpen((p) => !p);
+                    setToolsOpen((p) => {
+                      if (p) {
+                        setCreatingPersona(false);
+                      }
+                      return !p;
+                    });
                   }}
-                  aria-expanded={plusOpen}
+                  aria-expanded={toolsOpen}
                   aria-haspopup="menu"
-                  aria-label="Attach file or switch persona"
-                  title="Attach file & Persona"
-                  className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                    plusOpen
-                      ? 'bg-[#D3E3FD] dark:bg-[#282A2C] text-[#1A73E8] dark:text-[#8AB4F8]'
+                  aria-label="Tools and Agent Mode"
+                  title="Agent Mode & Personas"
+                  className={`relative w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                    toolsOpen || hasToolsOrAgentActive
+                      ? 'bg-[#9B72CB]/15 text-[#9B72CB] dark:text-[#C59EF7]'
                       : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
                   }`}
                 >
-                  {parsingFile ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Plus className="w-4 h-4" />
+                  <SlidersHorizontal className="w-4 h-4" />
+                  {hasToolsOrAgentActive && (
+                    <span
+                      data-testid="tools-agent-active-dot"
+                      aria-hidden="true"
+                      className="absolute top-1 right-1 w-2 h-2 rounded-full bg-gradient-to-tr from-[#4285F4] via-[#9B72CB] to-[#D96570] shadow-[0_0_8px_rgba(155,114,203,0.9)]"
+                    />
                   )}
                 </button>
 
                 <AnimatePresence>
-                  {plusOpen && (
+                  {toolsOpen && (
                     <motion.div
                       role="menu"
-                      aria-label="Attachments and Personas"
+                      aria-label="Agent Mode and Personas options"
                       initial={{ opacity: 0, y: 6, scale: 0.98 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: 4, scale: 0.98 }}
                       transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
-                      className="fixed left-3 right-3 bottom-24 sm:absolute sm:left-0 sm:right-auto sm:bottom-full sm:mb-2 sm:w-80 z-50 rounded-2xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] shadow-2xl p-2 max-h-[70vh] overflow-y-auto"
+                      className="fixed left-3 right-3 bottom-24 sm:absolute sm:left-0 sm:right-auto sm:bottom-full sm:mb-2 sm:w-80 z-50 rounded-2xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] shadow-2xl p-2.5 space-y-2.5 max-h-[70vh] overflow-y-auto"
                     >
                       {creatingPersona ? (
-                        <form onSubmit={handleCreateCustomPersona} className="p-1.5 space-y-2.5">
+                        <form onSubmit={handleCreateCustomPersona} className="p-1 space-y-2.5">
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                               Create Custom Persona
@@ -641,272 +649,160 @@ export function Composer({
                         </form>
                       ) : (
                         <>
-                          {/* Attach File Action */}
-                          <button
-                            type="button"
-                            role="menuitem"
-                            disabled={parsingFile}
-                            onClick={() => {
-                              setPlusOpen(false);
-                              fileInputRef.current?.click();
-                            }}
-                            className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] transition-colors cursor-pointer"
-                          >
-                            <Paperclip className="w-4 h-4 text-[#4285F4] shrink-0" />
-                            <div className="min-w-0 flex-1">
-                              <div>Attach File</div>
-                              <div className="text-[11px] font-normal text-[#5F6368] dark:text-[#9AA0A6] truncate">
-                                Code, Markdown, CSV, JSON, or PDF
-                              </div>
+                          {/* Agent Mode Section */}
+                          <div className="space-y-1.5">
+                            <div className="px-1 flex items-center justify-between">
+                              <span className="text-xs font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5">
+                                <Wand2 className="w-3.5 h-3.5 text-[#9B72CB]" />
+                                <span>Agent Mode</span>
+                              </span>
+                              <span className="text-[11px] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
+                                {!agentSettings.enabled
+                                  ? 'Off'
+                                  : agentSettings.mode === 'autonomous-loop'
+                                    ? 'Autonomous'
+                                    : 'Optimizer'}
+                              </span>
                             </div>
-                          </button>
-
-                          <div className="my-1.5 border-t border-[#DDE3EA] dark:border-[#333537]" />
-
-                          {/* Persona / Profile Selector */}
-                          <div className="px-2.5 py-1 flex items-center justify-between">
-                            <span className="text-[11px] font-medium text-[#5F6368] dark:text-[#9AA0A6] inline-flex items-center gap-1.5">
-                              <Sparkles className="w-3 h-3 text-[#4285F4]" />
-                              <span>Persona / Profile</span>
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setCreatingPersona(true)}
-                              className="text-[11px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
-                            >
-                              + New
-                            </button>
-                          </div>
-
-                          <div className="space-y-0.5 mt-0.5">
-                            {personas.map((persona) => {
-                              const selected = persona.id === activePersona?.id;
-                              return (
-                                <div
-                                  key={persona.id}
-                                  className={`group flex items-center gap-1 rounded-xl transition-colors ${
-                                    selected
-                                      ? 'bg-[#D3E3FD] dark:bg-[#004A77]/55 text-[#041E49] dark:text-[#C2E7FF]'
-                                      : 'hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3]'
-                                  }`}
-                                >
-                                  <button
-                                    type="button"
-                                    role="menuitemradio"
-                                    aria-checked={selected}
-                                    onClick={() => {
-                                      onSelectPersona(persona);
-                                      setPlusOpen(false);
-                                    }}
-                                    className="flex-1 min-w-0 px-2.5 py-2 text-left cursor-pointer"
-                                  >
-                                    <div className="flex items-center justify-between gap-2">
-                                      <span className="text-xs font-medium truncate">{persona.name}</span>
-                                      <span className="text-[10px] font-mono opacity-70 shrink-0">
-                                        T={persona.temperature.toFixed(1)}
-                                      </span>
-                                    </div>
-                                    <p className="text-[11px] opacity-75 truncate mt-0.5">
-                                      {persona.description}
-                                    </p>
-                                  </button>
-                                  {selected && <Check className="w-3.5 h-3.5 mr-2 shrink-0" />}
-                                  {!persona.isBuiltin && (
-                                    <button
-                                      type="button"
-                                      onClick={() => onDeletePersona(persona.id)}
-                                      aria-label={`Delete persona ${persona.name}`}
-                                      className="p-1.5 mr-1 rounded-lg text-[#5F6368] hover:text-rose-500 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </>
-                      )}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-
-              {/* 2. `Tools & Agent` Icon Button (with glowing dot when active) */}
-              <div className="relative" ref={toolsPopoverRef}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlusOpen(false);
-                    setToolsOpen((p) => !p);
-                  }}
-                  aria-expanded={toolsOpen}
-                  aria-haspopup="menu"
-                  aria-label="Tools and Agent Mode"
-                  title="Tools & Agent Mode"
-                  className={`relative w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                    toolsOpen || hasToolsOrAgentActive
-                      ? 'bg-[#9B72CB]/15 text-[#9B72CB] dark:text-[#C59EF7]'
-                      : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
-                  }`}
-                >
-                  <SlidersHorizontal className="w-4 h-4" />
-                  {hasToolsOrAgentActive && (
-                    <span
-                      data-testid="tools-agent-active-dot"
-                      aria-hidden="true"
-                      className="absolute top-1 right-1 w-2 h-2 rounded-full bg-gradient-to-tr from-[#4285F4] via-[#9B72CB] to-[#D96570] shadow-[0_0_8px_rgba(155,114,203,0.9)]"
-                    />
-                  )}
-                </button>
-
-                <AnimatePresence>
-                  {toolsOpen && (
-                    <motion.div
-                      role="menu"
-                      aria-label="Tools and Agent Mode options"
-                      initial={{ opacity: 0, y: 6, scale: 0.98 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: 4, scale: 0.98 }}
-                      transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
-                      className="fixed left-3 right-3 bottom-24 sm:absolute sm:left-0 sm:right-auto sm:bottom-full sm:mb-2 sm:w-80 z-50 rounded-2xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] shadow-2xl p-2.5 space-y-2.5 max-h-[70vh] overflow-y-auto"
-                    >
-                      {/* Agent Mode Section */}
-                      <div className="space-y-1.5">
-                        <div className="px-1 flex items-center justify-between">
-                          <span className="text-xs font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5">
-                            <Wand2 className="w-3.5 h-3.5 text-[#9B72CB]" />
-                            <span>Agent Mode</span>
-                          </span>
-                          <span className="text-[11px] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
-                            {!agentSettings.enabled
-                              ? 'Off'
-                              : agentSettings.mode === 'autonomous-loop'
-                                ? 'Autonomous'
-                                : 'Optimizer'}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F0F4F9] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537]">
-                          <button
-                            type="button"
-                            onClick={() => onSetAgentMode(false)}
-                            className={`h-8 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
-                              !agentSettings.enabled
-                                ? 'bg-white dark:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3] shadow-sm'
-                                : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
-                            }`}
-                          >
-                            Off
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onSetAgentMode(true, 'prompt-optimizer')}
-                            className={`h-8 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
-                              agentSettings.enabled && agentSettings.mode === 'prompt-optimizer'
-                                ? 'bg-[#9B72CB]/20 text-[#7B4DB8] dark:text-[#D5B5FF] font-semibold'
-                                : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
-                            }`}
-                          >
-                            Optimizer
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onSetAgentMode(true, 'autonomous-loop')}
-                            className={`h-8 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
-                              agentSettings.enabled && agentSettings.mode === 'autonomous-loop'
-                                ? 'bg-[#9B72CB]/20 text-[#7B4DB8] dark:text-[#D5B5FF] font-semibold'
-                                : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
-                            }`}
-                          >
-                            Autonomous
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="border-t border-[#DDE3EA] dark:border-[#333537]" />
-
-                      {/* Client-Side Tools Section */}
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between px-1 pb-0.5">
-                          <span className="text-xs font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
-                            Client-Side Tools
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setToolsOpen(false);
-                              onOpenToolSettings();
-                            }}
-                            className="text-[11px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
-                          >
-                            API Keys
-                          </button>
-                        </div>
-                        {(Object.keys(TOOL_METADATA) as ToolId[]).map((toolId) => {
-                          const meta = TOOL_METADATA[toolId];
-                          const enabled = toolSettings.enabledTools[toolId];
-                          const missingSearchKey =
-                            toolId === 'web_search' && !hasConfiguredSearchKey(toolSettings);
-
-                          return (
-                            <label
-                              key={toolId}
-                              className="flex items-start justify-between gap-2.5 px-2 py-1.5 rounded-xl hover:bg-[#F0F4F9] dark:hover:bg-[#282A2C] cursor-pointer"
-                            >
-                              <div className="min-w-0">
-                                <div className="text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
-                                  {meta.name}
-                                </div>
-                                <div className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6] leading-snug">
-                                  {missingSearchKey
-                                    ? 'Set Tavily/Serper key in Settings → Tools'
-                                    : meta.description}
-                                </div>
-                              </div>
-                              <input
-                                type="checkbox"
-                                checked={enabled}
-                                onChange={() => onToggleTool(toolId)}
-                                className="mt-0.5 w-4 h-4 accent-[#1A73E8] cursor-pointer"
-                              />
-                            </label>
-                          );
-                        })}
-                      </div>
-
-                      {/* Quiet Context Meter & Smart Compaction inside popover */}
-                      {estimatedTokens > 0 && (
-                        <>
-                          <div className="border-t border-[#DDE3EA] dark:border-[#333537]" />
-                          <div className="flex items-center justify-between gap-2 px-1">
-                            <span
-                              className={`text-[11px] font-mono tabular-nums ${
-                                highContextUsage
-                                  ? 'text-amber-600 dark:text-amber-300 font-medium'
-                                  : 'text-[#5F6368] dark:text-[#9AA0A6]'
-                              }`}
-                            >
-                              Context: {formatTokenCount(estimatedTokens)} / {formatTokenCount(contextWindow)}
-                            </span>
-                            {canCompact && (
+                            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F0F4F9] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537]">
                               <button
                                 type="button"
-                                disabled={isCompacting || isBusy}
-                                onClick={() => {
-                                  setToolsOpen(false);
-                                  onCompactChat();
-                                }}
-                                className="h-7 px-2.5 rounded-lg bg-[#F0F4F9] dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] text-[11px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
+                                onClick={() => onSetAgentMode(false)}
+                                className={`h-8 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                                  !agentSettings.enabled
+                                    ? 'bg-white dark:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3] shadow-sm'
+                                    : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
+                                }`}
                               >
-                                {isCompacting ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <Minimize2 className="w-3 h-3" />
-                                )}
-                                <span>Compact Chat</span>
+                                Off
                               </button>
-                            )}
+                              <button
+                                type="button"
+                                onClick={() => onSetAgentMode(true, 'prompt-optimizer')}
+                                className={`h-8 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                                  agentSettings.enabled && agentSettings.mode === 'prompt-optimizer'
+                                    ? 'bg-[#9B72CB]/20 text-[#7B4DB8] dark:text-[#D5B5FF] font-semibold'
+                                    : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
+                                }`}
+                              >
+                                Optimizer
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onSetAgentMode(true, 'autonomous-loop')}
+                                className={`h-8 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                                  agentSettings.enabled && agentSettings.mode === 'autonomous-loop'
+                                    ? 'bg-[#9B72CB]/20 text-[#7B4DB8] dark:text-[#D5B5FF] font-semibold'
+                                    : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
+                                }`}
+                              >
+                                Autonomous
+                              </button>
+                            </div>
                           </div>
+
+                          <div className="border-t border-[#DDE3EA] dark:border-[#333537]" />
+
+                          {/* Personas / Profiles Section */}
+                          <div className="space-y-1">
+                            <div className="px-1 pb-0.5 flex items-center justify-between">
+                              <span className="text-xs font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5">
+                                <Sparkles className="w-3.5 h-3.5 text-[#4285F4]" />
+                                <span>Personas / Profiles</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setCreatingPersona(true)}
+                                className="text-[11px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
+                              >
+                                + New
+                              </button>
+                            </div>
+
+                            <div className="space-y-0.5">
+                              {personas.map((persona) => {
+                                const selected = persona.id === activePersona?.id;
+                                return (
+                                  <div
+                                    key={persona.id}
+                                    className={`group flex items-center gap-1 rounded-xl transition-colors ${
+                                      selected
+                                        ? 'bg-[#D3E3FD] dark:bg-[#004A77]/55 text-[#041E49] dark:text-[#C2E7FF]'
+                                        : 'hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3]'
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      role="menuitemradio"
+                                      aria-checked={selected}
+                                      onClick={() => {
+                                        onSelectPersona(persona);
+                                        setToolsOpen(false);
+                                      }}
+                                      className="flex-1 min-w-0 px-2.5 py-2 text-left cursor-pointer"
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs font-medium truncate">{persona.name}</span>
+                                        <span className="text-[10px] font-mono opacity-70 shrink-0">
+                                          T={persona.temperature.toFixed(1)}
+                                        </span>
+                                      </div>
+                                      <p className="text-[11px] opacity-75 truncate mt-0.5">
+                                        {persona.description}
+                                      </p>
+                                    </button>
+                                    {selected && <Check className="w-3.5 h-3.5 mr-2 shrink-0" />}
+                                    {!persona.isBuiltin && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onDeletePersona(persona.id)}
+                                        aria-label={`Delete persona ${persona.name}`}
+                                        className="p-1.5 mr-1 rounded-lg text-[#5F6368] hover:text-rose-500 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {/* Quiet Context Meter & Smart Compaction inside popover */}
+                          {estimatedTokens > 0 && (
+                            <>
+                              <div className="border-t border-[#DDE3EA] dark:border-[#333537]" />
+                              <div className="flex items-center justify-between gap-2 px-1">
+                                <span
+                                  className={`text-[11px] font-mono tabular-nums ${
+                                    highContextUsage
+                                      ? 'text-amber-600 dark:text-amber-300 font-medium'
+                                      : 'text-[#5F6368] dark:text-[#9AA0A6]'
+                                  }`}
+                                >
+                                  Context: {formatTokenCount(estimatedTokens)} / {formatTokenCount(contextWindow)}
+                                </span>
+                                {canCompact && (
+                                  <button
+                                    type="button"
+                                    disabled={isCompacting || isBusy}
+                                    onClick={() => {
+                                      setToolsOpen(false);
+                                      onCompactChat();
+                                    }}
+                                    className="h-7 px-2.5 rounded-lg bg-[#F0F4F9] dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] text-[11px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
+                                  >
+                                    {isCompacting ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Minimize2 className="w-3 h-3" />
+                                    )}
+                                    <span>Compact Chat</span>
+                                  </button>
+                                )}
+                              </div>
+                            </>
+                          )}
                         </>
                       )}
                     </motion.div>

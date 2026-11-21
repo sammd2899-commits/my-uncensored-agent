@@ -20,10 +20,10 @@ import type {
   SettingsTab,
   SlashCommand,
   ToastItem,
-  ToolId,
   ToolSettings,
 } from './types';
 import {
+  MACHIAVELLI_PERSONA_ID,
   loadActiveChatId,
   loadActivePersonaId,
   loadAgentSettings,
@@ -37,6 +37,7 @@ import {
   loadSlashCommands,
   loadSupabaseConfig,
   loadToolSettings,
+  mergeWithBuiltinPersonas,
   saveActiveChatId,
   saveActivePersonaId,
   saveAgentSettings,
@@ -69,6 +70,7 @@ import {
   deleteMemoryFromSupabase,
   deletePersonaFromSupabase,
   deleteSlashCommandFromSupabase,
+  fetchPersonaPromptFromSupabase,
   isSupabaseConfigured,
   pullAllFromSupabase,
   pushChatToSupabase,
@@ -156,6 +158,7 @@ export default function App() {
   const touchStartYRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef(false);
   const initialCloudPullDoneRef = useRef(false);
+  const machiavelliLoadedRef = useRef(false);
 
   // Persist to localStorage
   useEffect(() => saveEndpoints(endpoints), [endpoints]);
@@ -211,7 +214,10 @@ export default function App() {
       }
       if (d.chats && d.chats.length > 0) setChats(d.chats);
       if (d.memories) setMemories(d.memories);
-      if (d.personas && d.personas.length > 0) setPersonas(d.personas);
+      if (d.personas) {
+        setPersonas(mergeWithBuiltinPersonas(d.personas, { preservePrivatePrompt: true }));
+        machiavelliLoadedRef.current = true;
+      }
       if (d.slashCommands && d.slashCommands.length > 0) setSlashCommands(d.slashCommands);
       if (d.agentSettings) setAgentSettings(d.agentSettings);
       if (d.appearance) setAppearance(d.appearance);
@@ -537,8 +543,31 @@ export default function App() {
       abortControllerRef.current = controller;
       setStreamingMessageId(assistantMessageId);
 
+      let effectivePersonaPrompt = activePersona?.systemPrompt;
+      if (
+        activePersona?.id === MACHIAVELLI_PERSONA_ID &&
+        isSupabaseConfigured(supabaseConfig) &&
+        (!machiavelliLoadedRef.current || !effectivePersonaPrompt?.trim())
+      ) {
+        const fetched = await fetchPersonaPromptFromSupabase(
+          supabaseConfig,
+          MACHIAVELLI_PERSONA_ID
+        );
+        if (fetched.ok) {
+          effectivePersonaPrompt = fetched.systemPrompt;
+          machiavelliLoadedRef.current = true;
+          setPersonas((prev) =>
+            prev.map((p) =>
+              p.id === MACHIAVELLI_PERSONA_ID
+                ? { ...p, systemPrompt: fetched.systemPrompt }
+                : p
+            )
+          );
+        }
+      }
+
       const systemPrompt = buildSystemContextPrompt({
-        personaSystemPrompt: activePersona?.systemPrompt,
+        personaSystemPrompt: effectivePersonaPrompt,
         memories,
         compactedSummary,
       });
@@ -558,7 +587,6 @@ export default function App() {
             repeatPenalty: agentSettings.repeatPenalty,
             enableThinking: agentSettings.enableThinking,
             systemPrompt,
-            toolSettings,
           },
           controller.signal,
           {
@@ -587,23 +615,7 @@ export default function App() {
               );
               window.requestAnimationFrame(() => scrollToBottomIfFollowing());
             },
-            onToolCallsUpdate: (toolCalls) => {
-              setChats((prev) =>
-                prev.map((chat) =>
-                  chat.id !== chatId
-                    ? chat
-                    : {
-                        ...chat,
-                        messages: chat.messages.map((m) =>
-                          m.id === assistantMessageId
-                            ? { ...m, toolCalls, phase: 'tools' }
-                            : m
-                        ),
-                      }
-                )
-              );
-            },
-            onComplete: ({ content, reasoning, toolCalls }) => {
+            onComplete: ({ content, reasoning }) => {
               settled = true;
               markEndpointStatus(endpoint.id, 'connected');
               setChats((prev) =>
@@ -618,7 +630,6 @@ export default function App() {
                             ...m,
                             content,
                             reasoning,
-                            toolCalls: toolCalls ?? m.toolCalls,
                             isThinking: false,
                             phase: undefined,
                             error: undefined,
@@ -760,6 +771,7 @@ export default function App() {
       }
     },
     [
+      activePersona?.id,
       activePersona?.systemPrompt,
       memories,
       agentSettings.temperature,
@@ -767,7 +779,7 @@ export default function App() {
       agentSettings.maxTokens,
       agentSettings.repeatPenalty,
       agentSettings.enableThinking,
-      toolSettings,
+      supabaseConfig,
       markEndpointStatus,
       scrollToBottomIfFollowing,
       syncChatAsync,
@@ -1584,6 +1596,21 @@ export default function App() {
     }
   };
 
+  const handleLoadMachiavelliPrompt = useCallback(async (): Promise<void> => {
+    if (!isSupabaseConfigured(supabaseConfig)) return;
+    const res = await fetchPersonaPromptFromSupabase(
+      supabaseConfig,
+      MACHIAVELLI_PERSONA_ID
+    );
+    if (!res.ok) return;
+    machiavelliLoadedRef.current = true;
+    setPersonas((prev) =>
+      prev.map((p) =>
+        p.id === MACHIAVELLI_PERSONA_ID ? { ...p, systemPrompt: res.systemPrompt } : p
+      )
+    );
+  }, [supabaseConfig]);
+
   const handleSelectPersona = (persona: PersonaProfile) => {
     setActivePersonaId(persona.id);
     setAgentSettings((prev) => ({ ...prev, temperature: persona.temperature }));
@@ -1596,6 +1623,9 @@ export default function App() {
           return updated;
         })
       );
+    }
+    if (persona.id === MACHIAVELLI_PERSONA_ID && isSupabaseConfigured(supabaseConfig)) {
+      void handleLoadMachiavelliPrompt();
     }
     addToast('info', `Persona: ${persona.name} (Temp ${persona.temperature.toFixed(2)})`);
   };
@@ -1635,22 +1665,14 @@ export default function App() {
     }
   };
 
-  const handleToggleTool = (toolId: ToolId) => {
-    setToolSettings((prev) => ({
-      ...prev,
-      enabledTools: {
-        ...prev.enabledTools,
-        [toolId]: !prev.enabledTools[toolId],
-      },
-    }));
-  };
-
   const handleImportBackup = (data: BackupPayload) => {
     setEndpoints(data.endpoints);
     setChats(data.chats);
     if (data.folders) setFolders(data.folders);
     if (data.memories) setMemories(data.memories);
-    if (data.personas) setPersonas(data.personas);
+    if (data.personas) {
+      setPersonas(mergeWithBuiltinPersonas(data.personas, { preservePrivatePrompt: false }));
+    }
     if (data.slashCommands) setSlashCommands(data.slashCommands);
     setAgentSettings(data.agentSettings);
     setAppearance(data.appearance);
@@ -1824,12 +1846,6 @@ export default function App() {
                 return { ...prev, enabled, mode: nextMode };
               });
             }}
-            toolSettings={toolSettings}
-            onToggleTool={handleToggleTool}
-            onOpenToolSettings={() => {
-              setSettingsTab('tools');
-              setSettingsOpen(true);
-            }}
             personas={personas}
             activePersonaId={currentPersonaId}
             onSelectPersona={handleSelectPersona}
@@ -1880,10 +1896,10 @@ export default function App() {
         folders={folders}
         memories={memories}
         personas={personas}
+        activePersonaId={currentPersonaId}
         slashCommands={slashCommands}
         agentSettings={agentSettings}
         appearance={appearance}
-        toolSettings={toolSettings}
         securitySettings={securitySettings}
         onClose={() => setSettingsOpen(false)}
         onSaveEndpoint={handleSaveEndpoint}
@@ -1900,7 +1916,9 @@ export default function App() {
         }}
         onUpdateAgentSettings={setAgentSettings}
         onUpdateAppearance={setAppearance}
-        onUpdateToolSettings={setToolSettings}
+        onSelectPersona={handleSelectPersona}
+        onCreatePersona={handleCreatePersona}
+        onDeletePersona={handleDeletePersona}
         onAddMemory={handleAddMemory}
         onUpdateMemory={handleUpdateMemory}
         onDeleteMemory={handleDeleteMemory}

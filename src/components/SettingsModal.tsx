@@ -11,12 +11,12 @@ import {
   Server,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Terminal,
   Trash2,
   Upload,
   Wand2,
-  Wrench,
   X,
 } from 'lucide-react';
 import type {
@@ -31,7 +31,6 @@ import type {
   SecuritySettings,
   SettingsTab,
   SlashCommand,
-  ToolSettings,
 } from '../types';
 import {
   DEFAULT_AGENT_SYSTEM_PROMPT,
@@ -47,9 +46,9 @@ import { CustomEndpointsPanel } from './CustomEndpointsPanel';
 import {
   MemoryPanel,
   ModelParametersPanel,
+  PersonasPanel,
   SecurityPanel,
   SlashCommandsPanel,
-  ToolsPanel,
 } from './SettingsTabsExtra';
 
 interface SettingsModalProps {
@@ -62,10 +61,10 @@ interface SettingsModalProps {
   folders: ChatFolder[];
   memories: MemoryItem[];
   personas: PersonaProfile[];
+  activePersonaId: string;
   slashCommands: SlashCommand[];
   agentSettings: AgentModeSettings;
   appearance: AppearanceSettings;
-  toolSettings: ToolSettings;
   securitySettings: SecuritySettings;
   onClose: () => void;
   onSaveEndpoint: (endpoint: CustomEndpoint) => void;
@@ -74,7 +73,9 @@ interface SettingsModalProps {
   onResetKaggleTimer: () => void;
   onUpdateAgentSettings: (next: AgentModeSettings) => void;
   onUpdateAppearance: (next: AppearanceSettings) => void;
-  onUpdateToolSettings: (next: ToolSettings) => void;
+  onSelectPersona: (persona: PersonaProfile) => void;
+  onCreatePersona: (persona: Omit<PersonaProfile, 'id'>) => void;
+  onDeletePersona: (personaId: string) => void;
   onAddMemory: (content: string, category: string) => void;
   onUpdateMemory: (memory: MemoryItem) => void;
   onDeleteMemory: (id: string) => void;
@@ -96,8 +97,8 @@ const NAV_ITEMS: Array<{
   { id: 'endpoints', group: 'Providers', label: 'Custom Endpoints', icon: Server },
   { id: 'parameters', group: 'Intelligence', label: 'Model Parameters', icon: SlidersHorizontal },
   { id: 'agent', label: 'Agent Mode', icon: Wand2 },
+  { id: 'personas', label: 'Personas', icon: Sparkles },
   { id: 'memory', label: 'Memory & Context', icon: Brain },
-  { id: 'tools', label: 'Tools & Keys', icon: Wrench },
   { id: 'commands', label: 'Slash Commands', icon: Terminal },
   { id: 'appearance', group: 'Workspace', label: 'Appearance', icon: Palette },
   { id: 'security', label: 'Security', icon: ShieldCheck },
@@ -114,10 +115,10 @@ export function SettingsModal({
   folders,
   memories,
   personas,
+  activePersonaId,
   slashCommands,
   agentSettings,
   appearance,
-  toolSettings,
   securitySettings,
   onClose,
   onSaveEndpoint,
@@ -126,7 +127,9 @@ export function SettingsModal({
   onResetKaggleTimer,
   onUpdateAgentSettings,
   onUpdateAppearance,
-  onUpdateToolSettings,
+  onSelectPersona,
+  onCreatePersona,
+  onDeletePersona,
   onAddMemory,
   onUpdateMemory,
   onDeleteMemory,
@@ -173,7 +176,6 @@ export function SettingsModal({
       slashCommands,
       agentSettings,
       appearance,
-      toolSettings,
     });
 
     let finalPayload = plainJson;
@@ -355,10 +357,13 @@ export function SettingsModal({
                   />
                 )}
 
-                {activeTab === 'tools' && (
-                  <ToolsPanel
-                    toolSettings={toolSettings}
-                    onUpdateToolSettings={onUpdateToolSettings}
+                {activeTab === 'personas' && (
+                  <PersonasPanel
+                    personas={personas}
+                    activePersonaId={activePersonaId}
+                    onSelectPersona={onSelectPersona}
+                    onCreatePersona={onCreatePersona}
+                    onDeletePersona={onDeletePersona}
                   />
                 )}
 

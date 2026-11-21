@@ -28,11 +28,21 @@ export const STORAGE_KEYS = {
   SECURITY_SETTINGS: 'lumina_security_settings_v1',
 } as const;
 
-const LEGACY_AGENT_SYSTEM_PROMPT =
-  "Rewrite the user's message into a concise, clear, efficient prompt. Return ONLY the rewritten prompt text with no quotes, no preamble, and no explanation.";
+const LEGACY_AGENT_SYSTEM_PROMPTS = new Set([
+  "Rewrite the user's message into a concise, clear, efficient prompt. Return ONLY the rewritten prompt text with no quotes, no preamble, and no explanation.",
+  "Rewrite the user's message into a clear, efficient prompt that preserves all user intent, nuance, and any explicit length or format instructions (such as 'short answer', 'detailed answer', 'in 2 sentences', or word counts). Return ONLY the rewritten prompt text with no quotes, no preamble, and no explanation.",
+]);
 
 export const DEFAULT_AGENT_SYSTEM_PROMPT =
-  "Rewrite the user's message into a clear, efficient prompt that preserves all user intent, nuance, and any explicit length or format instructions (such as 'short answer', 'detailed answer', 'in 2 sentences', or word counts). Return ONLY the rewritten prompt text with no quotes, no preamble, and no explanation.";
+  "Rewrite the user's message into a short, clear, direct prompt. NEVER insert bracketed placeholders like [Topic], [Challenge], [Constraints], or fill-in-the-blank templates. If the user's request is broad or short (like 'give me some advice' or 'hello'), keep it natural and direct without inventing fake fields. Return ONLY the rewritten prompt text with no quotes, no preamble, and no explanation.";
+
+export function resolveAgentSystemPrompt(prompt?: string): string {
+  const trimmed = (prompt || '').trim();
+  if (!trimmed || LEGACY_AGENT_SYSTEM_PROMPTS.has(trimmed)) {
+    return DEFAULT_AGENT_SYSTEM_PROMPT;
+  }
+  return prompt as string;
+}
 
 export const DEFAULT_AGENT_SETTINGS: AgentModeSettings = {
   enabled: false,
@@ -81,6 +91,10 @@ const LEGACY_DEFAULT_ASSISTANT_PROMPT =
 export const DEFAULT_BALANCED_ASSISTANT_PROMPT =
   "Provide balanced, slightly detailed answers by default. Strictly follow any explicit length or format instructions from the user (such as 'short answer', 'detailed answer', 'in 2 sentences', or a specific word count).";
 
+export const MACHIAVELLI_PERSONA_ID = 'machiavelli';
+
+const REMOVED_BUILTIN_PERSONA_IDS = new Set(['persona-tutor', 'persona-concise']);
+
 export const BUILTIN_PERSONAS: PersonaProfile[] = [
   {
     id: 'persona-default',
@@ -118,21 +132,11 @@ export const BUILTIN_PERSONAS: PersonaProfile[] = [
     isBuiltin: true,
   },
   {
-    id: 'persona-tutor',
-    name: 'Study Tutor',
-    description: 'Patient Socratic educator who breaks down complex concepts intuitively.',
-    systemPrompt:
-      'You are an insightful study tutor. Break complex ideas into clear mental models, step-by-step derivations, and short self-check questions.',
-    temperature: 0.6,
-    isBuiltin: true,
-  },
-  {
-    id: 'persona-concise',
-    name: 'Ultra-Concise',
-    description: 'Maximum signal, minimum tokens. Bullet points and direct answers only.',
-    systemPrompt:
-      'Be maximally concise. Answer directly with zero filler, zero preamble, and compact bullet points or code only.',
-    temperature: 0.3,
+    id: MACHIAVELLI_PERSONA_ID,
+    name: 'Machiavelli',
+    description: 'Private Supabase-backed persona.',
+    systemPrompt: '',
+    temperature: 0.7,
     isBuiltin: true,
   },
 ];
@@ -266,14 +270,10 @@ export function saveActiveChatId(chatId: string | null): void {
 
 export function loadAgentSettings(): AgentModeSettings {
   const stored = safeReadJson<Partial<AgentModeSettings>>(STORAGE_KEYS.AGENT_SETTINGS, {});
-  const migratedPrompt =
-    !stored.systemPrompt || stored.systemPrompt.trim() === LEGACY_AGENT_SYSTEM_PROMPT
-      ? DEFAULT_AGENT_SYSTEM_PROMPT
-      : stored.systemPrompt;
   return {
     ...DEFAULT_AGENT_SETTINGS,
     ...stored,
-    systemPrompt: migratedPrompt,
+    systemPrompt: resolveAgentSystemPrompt(stored.systemPrompt),
   };
 }
 
@@ -317,29 +317,80 @@ export function saveMemories(memories: MemoryItem[]): void {
   safeWriteJson(STORAGE_KEYS.MEMORIES, memories);
 }
 
+export function mergeWithBuiltinPersonas(
+  incoming: PersonaProfile[] | null | undefined,
+  options?: { preservePrivatePrompt?: boolean }
+): PersonaProfile[] {
+  const preservePrivatePrompt = Boolean(options?.preservePrivatePrompt);
+  const incomingList = Array.isArray(incoming)
+    ? incoming.filter((p) => p && typeof p.id === 'string' && !REMOVED_BUILTIN_PERSONA_IDS.has(p.id))
+    : [];
+
+  const incomingById = new Map<string, PersonaProfile>();
+  for (const item of incomingList) {
+    incomingById.set(item.id, item);
+  }
+
+  const builtinIds = new Set(BUILTIN_PERSONAS.map((b) => b.id));
+
+  const mergedBuiltins: PersonaProfile[] = BUILTIN_PERSONAS.map((builtin) => {
+    const found = incomingById.get(builtin.id);
+    if (!found) {
+      return { ...builtin };
+    }
+
+    if (builtin.id === MACHIAVELLI_PERSONA_ID) {
+      return {
+        ...builtin,
+        name: found.name?.trim() || builtin.name,
+        description: found.description?.trim() || builtin.description,
+        temperature: typeof found.temperature === 'number' ? found.temperature : builtin.temperature,
+        // Strictly load Machiavelli's private prompt from Supabase at runtime, never localStorage
+        systemPrompt: preservePrivatePrompt ? String(found.systemPrompt || '') : '',
+        isBuiltin: true,
+      };
+    }
+
+    if (
+      builtin.id === 'persona-default' &&
+      found.systemPrompt.trim() === LEGACY_DEFAULT_ASSISTANT_PROMPT
+    ) {
+      return {
+        ...found,
+        description: builtin.description,
+        systemPrompt: DEFAULT_BALANCED_ASSISTANT_PROMPT,
+        isBuiltin: true,
+      };
+    }
+
+    return {
+      ...builtin,
+      ...found,
+      isBuiltin: true,
+    };
+  });
+
+  const customPersonas = incomingList.filter((p) => !builtinIds.has(p.id));
+  return [...mergedBuiltins, ...customPersonas];
+}
+
 export function loadPersonas(): PersonaProfile[] {
   const stored = safeReadJson<PersonaProfile[] | null>(STORAGE_KEYS.PERSONAS, null);
-  if (!Array.isArray(stored) || stored.length === 0) {
-    return BUILTIN_PERSONAS;
-  }
-  return stored.map((p) =>
-    p.id === 'persona-default' && p.systemPrompt.trim() === LEGACY_DEFAULT_ASSISTANT_PROMPT
-      ? {
-          ...p,
-          description: BUILTIN_PERSONAS[0].description,
-          systemPrompt: DEFAULT_BALANCED_ASSISTANT_PROMPT,
-        }
-      : p
-  );
+  return mergeWithBuiltinPersonas(stored, { preservePrivatePrompt: false });
 }
 
 export function savePersonas(personas: PersonaProfile[]): void {
-  safeWriteJson(STORAGE_KEYS.PERSONAS, personas);
+  // Never persist Machiavelli's private Supabase system prompt to localStorage
+  const sanitized = personas
+    .filter((p) => !REMOVED_BUILTIN_PERSONA_IDS.has(p.id))
+    .map((p) => (p.id === MACHIAVELLI_PERSONA_ID ? { ...p, systemPrompt: '' } : p));
+  safeWriteJson(STORAGE_KEYS.PERSONAS, sanitized);
 }
 
 export function loadActivePersonaId(): string {
   try {
-    return window.localStorage.getItem(STORAGE_KEYS.ACTIVE_PERSONA_ID) || 'persona-default';
+    const saved = window.localStorage.getItem(STORAGE_KEYS.ACTIVE_PERSONA_ID) || 'persona-default';
+    return REMOVED_BUILTIN_PERSONA_IDS.has(saved) ? 'persona-default' : saved;
   } catch {
     return 'persona-default';
   }
@@ -418,10 +469,16 @@ export function saveSecuritySettings(settings: SecuritySettings): void {
 }
 
 export function serializeBackup(payload: Omit<BackupPayload, 'version' | 'exportedAt'>): string {
+  const sanitizedPersonas = payload.personas
+    ? payload.personas
+        .filter((p) => !REMOVED_BUILTIN_PERSONA_IDS.has(p.id))
+        .map((p) => (p.id === MACHIAVELLI_PERSONA_ID ? { ...p, systemPrompt: '' } : p))
+    : undefined;
   const full: BackupPayload = {
     version: 2,
     exportedAt: new Date().toISOString(),
     ...payload,
+    ...(sanitizedPersonas ? { personas: sanitizedPersonas } : {}),
   };
   return JSON.stringify(full, null, 2);
 }

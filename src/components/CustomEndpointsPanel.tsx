@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   CheckCircle2,
   ClipboardPaste,
   Eye,
@@ -17,6 +18,7 @@ import {
 import type { ApiMode, CustomEndpoint, EndpointStatus } from '../types';
 import { normalizeEndpointUrl, slugifyProviderId } from '../utils/endpointUtils';
 import { testEndpointConnection } from '../services/apiClient';
+import { KaggleSetupGuideModal } from './KaggleSetupGuideModal';
 
 const API_MODES: Array<{ value: ApiMode; label: string }> = [
   { value: 'auto', label: 'Auto-detect' },
@@ -125,6 +127,7 @@ export function CustomEndpointsPanel({
   } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [timerNow, setTimerNow] = useState(() => Date.now());
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
   const urlInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -706,13 +709,22 @@ export function CustomEndpointsPanel({
           </div>
         )}
 
-        {/* Row 7: Test & Save Action Buttons */}
+        {/* Row 7: Setup Guide, Test & Save Action Buttons */}
         <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-[#DDE3EA] dark:border-[#333537]/80">
+          <button
+            type="button"
+            onClick={() => setIsGuideOpen(true)}
+            className="h-10 px-3.5 rounded-xl bg-transparent hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-sm font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          >
+            <BookOpen className="w-4 h-4 text-[#4285F4]" />
+            <span>Setup Guide</span>
+          </button>
+
           <button
             type="button"
             onClick={handleTest}
             disabled={testing}
-            className="h-10 px-4 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-2 disabled:opacity-50 transition-colors cursor-pointer"
+            className="h-10 px-4 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors cursor-pointer"
           >
             {testing ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -724,7 +736,7 @@ export function CustomEndpointsPanel({
 
           <button
             type="submit"
-            className="h-10 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
+            className="h-10 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
           >
             <Save className="w-4 h-4" />
             <span>Save</span>
@@ -809,6 +821,7 @@ export function CustomEndpointsPanel({
           </div>
         );
       })()}
+      <KaggleSetupGuideModal open={isGuideOpen} onClose={() => setIsGuideOpen(false)} />
     </div>
   );
 }

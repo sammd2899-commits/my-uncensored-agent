@@ -1,29 +1,25 @@
 import { useState } from 'react';
 import {
   Brain,
-  Eye,
-  EyeOff,
-  KeyRound,
+  Check,
   Lock,
   Pencil,
   Plus,
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Terminal,
   Trash2,
-  Wrench,
 } from 'lucide-react';
 import type {
   AgentModeSettings,
   MemoryItem,
+  PersonaProfile,
   SecuritySettings,
   SlashCommand,
-  ToolId,
-  ToolSettings,
 } from '../types';
 import { DEFAULT_AGENT_SETTINGS } from '../utils/storage';
-import { TOOL_METADATA } from '../services/toolsEngine';
 import { generateSalt, hashPin, verifyPin } from '../utils/cryptoUtils';
 
 /* ======================== 1. MODEL PARAMETERS TAB ======================== */
@@ -401,154 +397,183 @@ export function MemoryPanel({
   );
 }
 
-/* ======================== 3. TOOLS & KEYS TAB ======================== */
+/* ======================== 3. PERSONAS TAB ======================== */
 
-interface ToolsPanelProps {
-  toolSettings: ToolSettings;
-  onUpdateToolSettings: (next: ToolSettings) => void;
+interface PersonasPanelProps {
+  personas: PersonaProfile[];
+  activePersonaId: string;
+  onSelectPersona: (persona: PersonaProfile) => void;
+  onCreatePersona: (persona: Omit<PersonaProfile, 'id'>) => void;
+  onDeletePersona: (personaId: string) => void;
 }
 
-export function ToolsPanel({ toolSettings, onUpdateToolSettings }: ToolsPanelProps) {
-  const [showTavily, setShowTavily] = useState(false);
-  const [showSerper, setShowSerper] = useState(false);
+export function PersonasPanel({
+  personas,
+  activePersonaId,
+  onSelectPersona,
+  onCreatePersona,
+  onDeletePersona,
+}: PersonasPanelProps) {
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [systemPrompt, setSystemPrompt] = useState('');
+  const [temperature, setTemperature] = useState(0.7);
 
-  const toggleTool = (id: ToolId) => {
-    onUpdateToolSettings({
-      ...toolSettings,
-      enabledTools: {
-        ...toolSettings.enabledTools,
-        [id]: !toolSettings.enabledTools[id],
-      },
+  const handleCreate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !systemPrompt.trim()) return;
+    onCreatePersona({
+      name: name.trim(),
+      description: description.trim() || 'Custom system persona',
+      systemPrompt: systemPrompt.trim(),
+      temperature,
+      isBuiltin: false,
     });
+    setName('');
+    setDescription('');
+    setSystemPrompt('');
+    setTemperature(0.7);
+    setCreating(false);
   };
 
   return (
     <div className="space-y-5 max-w-2xl">
-      <div>
-        <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
-          <Wrench className="w-4 h-4 text-[#4285F4]" />
-          <span>Client-Side Tools & Search Keys</span>
-        </h3>
-        <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
-          Enable OpenAI-compatible function calling tools. When your model calls a tool, Lumina executes it locally and loops the output back automatically.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-[#4285F4]" />
+            <span>Personas & Profiles</span>
+          </h3>
+          <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+            Switch built-in personas for your chats or add your own custom profiles.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setCreating((prev) => !prev)}
+          className="h-9 px-3.5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>New Persona</span>
+        </button>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        {(Object.keys(TOOL_METADATA) as ToolId[]).map((toolId) => {
-          const meta = TOOL_METADATA[toolId];
-          const active = toolSettings.enabledTools[toolId];
+      {creating && (
+        <form
+          onSubmit={handleCreate}
+          className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/55 p-4 space-y-3"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Persona Name (e.g. Rust Architect)"
+              required
+              className="h-9 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+            />
+            <input
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Short description (optional)"
+              className="h-9 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+            />
+          </div>
+          <textarea
+            rows={3}
+            value={systemPrompt}
+            onChange={(e) => setSystemPrompt(e.target.value)}
+            placeholder="System prompt instructions..."
+            required
+            className="w-full p-2.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+              <span>Default Temp</span>
+              <input
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.05}
+                value={temperature}
+                onChange={(e) => setTemperature(Number(e.target.value))}
+                className="w-28 accent-[#1A73E8]"
+              />
+              <span className="font-mono">{temperature.toFixed(2)}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCreating(false)}
+                className="h-8 px-3 rounded-xl text-xs text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-8 px-3.5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-xs font-medium cursor-pointer"
+              >
+                Save Persona
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      <div className="space-y-2.5">
+        {personas.map((persona) => {
+          const isActive = persona.id === activePersonaId;
+
           return (
-            <label
-              key={toolId}
-              className={`flex items-start justify-between gap-3 p-3.5 rounded-2xl border cursor-pointer transition-colors ${
-                active
+            <div
+              key={persona.id}
+              className={`rounded-2xl border p-3.5 transition-colors ${
+                isActive
                   ? 'border-[#4285F4] bg-[#4285F4]/10'
                   : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50'
               }`}
             >
-              <div className="min-w-0">
-                <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
-                  {meta.name}
-                </div>
-                <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
-                  {meta.description}
-                </p>
+              <div className="flex items-start justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => onSelectPersona(persona)}
+                  className="flex-1 min-w-0 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                      {persona.name}
+                    </span>
+                    <span className="text-[11px] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
+                      T={persona.temperature.toFixed(2)}
+                    </span>
+                    {isActive && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1A73E8] dark:text-[#8AB4F8]">
+                        <Check className="w-3 h-3" />
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+                    {persona.description}
+                  </p>
+                </button>
+
+                {!persona.isBuiltin && (
+                  <button
+                    type="button"
+                    onClick={() => onDeletePersona(persona.id)}
+                    aria-label={`Delete persona ${persona.name}`}
+                    className="p-2 rounded-xl text-[#5F6368] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </div>
-              <input
-                type="checkbox"
-                checked={active}
-                onChange={() => toggleTool(toolId)}
-                className="mt-1 w-4 h-4 accent-[#1A73E8] cursor-pointer"
-              />
-            </label>
+            </div>
           );
         })}
-      </div>
-
-      {/* Optional Web Search API Keys */}
-      <div className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/55 p-4 space-y-3.5">
-        <div className="flex items-center gap-2 text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
-          <KeyRound className="w-4 h-4 text-[#4285F4]" />
-          <span>Optional Web Search Provider</span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {(['tavily', 'serper'] as const).map((provider) => (
-            <button
-              key={provider}
-              type="button"
-              onClick={() =>
-                onUpdateToolSettings({ ...toolSettings, searchProvider: provider })
-              }
-              className={`h-8 px-3.5 rounded-xl text-xs font-medium capitalize cursor-pointer ${
-                toolSettings.searchProvider === provider
-                  ? 'bg-[#1A73E8] text-white'
-                  : 'bg-white dark:bg-[#282A2C] text-[#5F6368] dark:text-[#9AA0A6] border border-[#DDE3EA] dark:border-[#333537]'
-              }`}
-            >
-              {provider}
-            </button>
-          ))}
-        </div>
-
-        <div>
-          <label
-            htmlFor="tavily-key"
-            className="block text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1"
-          >
-            Tavily API Key (optional)
-          </label>
-          <div className="relative">
-            <input
-              id="tavily-key"
-              type={showTavily ? 'text' : 'password'}
-              value={toolSettings.tavilyApiKey}
-              onChange={(e) =>
-                onUpdateToolSettings({ ...toolSettings, tavilyApiKey: e.target.value })
-              }
-              placeholder="tvly-..."
-              autoComplete="off"
-              className="w-full h-10 pl-3 pr-10 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
-            />
-            <button
-              type="button"
-              onClick={() => setShowTavily((p) => !p)}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 w-8 flex items-center justify-center text-[#5F6368] cursor-pointer"
-            >
-              {showTavily ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <label
-            htmlFor="serper-key"
-            className="block text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1"
-          >
-            Serper API Key (optional)
-          </label>
-          <div className="relative">
-            <input
-              id="serper-key"
-              type={showSerper ? 'text' : 'password'}
-              value={toolSettings.serperApiKey}
-              onChange={(e) =>
-                onUpdateToolSettings({ ...toolSettings, serperApiKey: e.target.value })
-              }
-              placeholder="Serper X-API-KEY..."
-              autoComplete="off"
-              className="w-full h-10 pl-3 pr-10 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
-            />
-            <button
-              type="button"
-              onClick={() => setShowSerper((p) => !p)}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 w-8 flex items-center justify-center text-[#5F6368] cursor-pointer"
-            >
-              {showSerper ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );

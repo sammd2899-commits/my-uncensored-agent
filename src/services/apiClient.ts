@@ -4,8 +4,6 @@ import type {
   CustomEndpoint,
   MemoryItem,
   MessageErrorInfo,
-  ToolCallRecord,
-  ToolSettings,
 } from '../types';
 import {
   buildChatUrl,
@@ -23,13 +21,8 @@ import {
   parseSseLine,
   parseThinkTags,
 } from '../utils/streamParser';
-import { DEFAULT_AGENT_SYSTEM_PROMPT, DEFAULT_BALANCED_ASSISTANT_PROMPT } from '../utils/storage';
+import { DEFAULT_BALANCED_ASSISTANT_PROMPT, resolveAgentSystemPrompt } from '../utils/storage';
 import { formatAttachmentsForPrompt } from '../utils/fileParser';
-import {
-  buildOpenAiToolsSchema,
-  executeClientTool,
-  type OpenAiToolDefinition,
-} from './toolsEngine';
 
 export const DEFAULT_ASSISTANT_SYSTEM_PROMPT = DEFAULT_BALANCED_ASSISTANT_PROMPT;
 
@@ -166,9 +159,10 @@ export function buildSystemContextPrompt(params: {
   return parts.join('\n\n');
 }
 
-type WireMessage =
-  | { role: 'system' | 'user' | 'assistant'; content: string | null; tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }> }
-  | { role: 'tool'; tool_call_id: string; name?: string; content: string };
+type WireMessage = {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+};
 
 interface PayloadOptions {
   temperature: number;
@@ -177,7 +171,6 @@ interface PayloadOptions {
   topP?: number;
   repeatPenalty?: number;
   enableThinking?: boolean;
-  tools?: OpenAiToolDefinition[];
 }
 
 function buildPayload(
@@ -196,7 +189,7 @@ function buildPayload(
     const nonSystem = messages
       .filter((m) => m.role !== 'system')
       .map((m) => ({
-        role: m.role === 'tool' ? 'user' : m.role,
+        role: m.role,
         content: m.content || '',
       }));
     return {
@@ -238,10 +231,6 @@ function buildPayload(
   }
   if (typeof options.enableThinking === 'boolean') {
     payload.chat_template_kwargs = { enable_thinking: options.enableThinking };
-  }
-  if (options.tools && options.tools.length > 0) {
-    payload.tools = options.tools;
-    payload.tool_choice = 'auto';
   }
 
   return payload;
@@ -391,7 +380,7 @@ export async function optimizePrompt(params: {
   timeoutMs?: number;
 }): Promise<string> {
   const { endpoint, modelId, rawText, agentSettings, signal, timeoutMs = 25000 } = params;
-  const systemPrompt = (agentSettings.systemPrompt || '').trim() || DEFAULT_AGENT_SYSTEM_PROMPT;
+  const systemPrompt = resolveAgentSystemPrompt(agentSettings.systemPrompt);
 
   const res = await runSingleCompletion({
     endpoint,
@@ -653,8 +642,7 @@ export async function extractNewMemories(params: {
 
 export interface StreamCallbacks {
   onToken: (update: { content: string; reasoning: string; isThinking: boolean }) => void;
-  onToolCallsUpdate?: (toolCalls: ToolCallRecord[]) => void;
-  onComplete: (final: { content: string; reasoning: string; toolCalls?: ToolCallRecord[] }) => void;
+  onComplete: (final: { content: string; reasoning: string }) => void;
   onError: (error: MessageErrorInfo) => void;
 }
 
@@ -665,19 +653,11 @@ export interface StreamChatOptions {
   repeatPenalty?: number;
   enableThinking?: boolean;
   systemPrompt?: string;
-  toolSettings?: ToolSettings;
-}
-
-interface PendingToolCall {
-  id: string;
-  name: string;
-  arguments: string;
 }
 
 /**
  * Step 2 (and standard chat): streams the actual assistant answer using the active
- * Persona + Memories system prompt, optional live sampling parameters, and an
- * automatic OpenAI-compatible client-side tool-calling loop.
+ * Persona + Memories system prompt and live sampling parameters.
  */
 export async function streamChatCompletion(
   endpoint: CustomEndpoint,
@@ -723,25 +703,16 @@ export async function streamChatCompletion(
     ...conversationMessages,
   ];
 
-  const toolsSchema =
-    options.toolSettings && endpoint.apiMode !== 'anthropic-messages'
-      ? buildOpenAiToolsSchema(options.toolSettings)
-      : [];
-
-  const allToolRecords: ToolCallRecord[] = [];
   let accumReasoningAcrossRounds = '';
   let forceMinimalPayload = false;
   let forceDisableThinking = false;
   let retriedEmptyAfterThinking = false;
 
-  const MAX_ROUNDS = 5;
+  const MAX_ROUNDS = 2;
 
   try {
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
       if (signal.aborted) return;
-
-      const allowToolsThisRound =
-        !forceMinimalPayload && toolsSchema.length > 0 && round < MAX_ROUNDS - 2;
 
       const buildCurrentPayload = (minimal: boolean) =>
         buildPayload(endpoint, modelId, wireMessages, {
@@ -755,7 +726,6 @@ export async function streamChatCompletion(
               ? false
               : options.enableThinking,
           stream: true,
-          tools: !minimal && allowToolsThisRound ? toolsSchema : undefined,
         });
 
       let response = await fetch(url, {
@@ -765,7 +735,7 @@ export async function streamChatCompletion(
         signal,
       });
 
-      // Automatic compatibility fallback if server rejects `tools`, `chat_template_kwargs`, or `repeat_penalty`
+      // Automatic compatibility fallback if server rejects `chat_template_kwargs` or `repeat_penalty`
       if (
         !response.ok &&
         (response.status === 400 || response.status === 422) &&
@@ -773,7 +743,6 @@ export async function streamChatCompletion(
       ) {
         const firstErrBody = await response.text().catch(() => '');
         const shouldRetryMinimal =
-          allowToolsThisRound ||
           typeof options.enableThinking === 'boolean' ||
           typeof options.repeatPenalty === 'number';
 
@@ -811,7 +780,6 @@ export async function streamChatCompletion(
 
       let accumulatedText = '';
       let roundExplicitReasoning = '';
-      const roundToolCallsMap = new Map<number, PendingToolCall>();
 
       const emitState = () => {
         const parsed = parseThinkTags(accumulatedText);
@@ -831,22 +799,6 @@ export async function streamChatCompletion(
         });
       };
 
-      const applyToolDeltas = (
-        deltas: Array<{ index: number; id?: string; name?: string; argumentsDelta?: string }>
-      ) => {
-        for (const d of deltas) {
-          const existing = roundToolCallsMap.get(d.index) ?? {
-            id: d.id || `call_${round}_${d.index}`,
-            name: '',
-            arguments: '',
-          };
-          if (d.id) existing.id = d.id;
-          if (d.name) existing.name += d.name;
-          if (d.argumentsDelta) existing.arguments += d.argumentsDelta;
-          roundToolCallsMap.set(d.index, existing);
-        }
-      };
-
       // Handle non-streaming JSON fallback gracefully if server ignores stream: true
       if (contentType.includes('application/json') || !response.body) {
         const bodyText = await response.text();
@@ -863,13 +815,6 @@ export async function streamChatCompletion(
           }
           accumulatedText = extracted.content;
           roundExplicitReasoning = extracted.reasoning;
-          for (const tc of extracted.toolCalls) {
-            roundToolCallsMap.set(tc.index, {
-              id: tc.id || `call_${round}_${tc.index}`,
-              name: tc.name,
-              arguments: tc.arguments,
-            });
-          }
           if (accumulatedText || roundExplicitReasoning) {
             emitState();
           }
@@ -913,7 +858,6 @@ export async function streamChatCompletion(
                 streamDone = true;
                 break;
               }
-              if (delta.toolCallDeltas) applyToolDeltas(delta.toolCallDeltas);
               if (delta.reasoningDelta) roundExplicitReasoning += delta.reasoningDelta;
               if (delta.contentDelta) accumulatedText += delta.contentDelta;
               if (delta.contentDelta || delta.reasoningDelta) emitState();
@@ -931,7 +875,6 @@ export async function streamChatCompletion(
               });
               return;
             }
-            if (delta.toolCallDeltas) applyToolDeltas(delta.toolCallDeltas);
             if (delta.reasoningDelta) roundExplicitReasoning += delta.reasoningDelta;
             if (delta.contentDelta) accumulatedText += delta.contentDelta;
             if (delta.contentDelta || delta.reasoningDelta) emitState();
@@ -947,7 +890,6 @@ export async function streamChatCompletion(
           !sawAnySseData &&
           !accumulatedText &&
           !roundExplicitReasoning &&
-          roundToolCallsMap.size === 0 &&
           rawBodyFallback.trim()
         ) {
           const trimmedRaw = rawBodyFallback.trim();
@@ -970,13 +912,6 @@ export async function streamChatCompletion(
               }
               accumulatedText = extracted.content;
               roundExplicitReasoning = extracted.reasoning;
-              for (const tc of extracted.toolCalls) {
-                roundToolCallsMap.set(tc.index, {
-                  id: tc.id || `call_${round}_${tc.index}`,
-                  name: tc.name,
-                  arguments: tc.arguments,
-                });
-              }
               if (accumulatedText || roundExplicitReasoning) {
                 emitState();
               }
@@ -985,62 +920,6 @@ export async function streamChatCompletion(
             }
           }
         }
-      }
-
-      const pendingCalls = Array.from(roundToolCallsMap.values()).filter((tc) => tc.name.trim());
-      if (pendingCalls.length > 0 && options.toolSettings && round < MAX_ROUNDS - 1) {
-        const parsedRound = parseThinkTags(accumulatedText);
-        const roundReasoning = [roundExplicitReasoning.trim(), parsedRound.reasoning]
-          .filter(Boolean)
-          .join('\n\n');
-        if (roundReasoning) {
-          accumReasoningAcrossRounds = [accumReasoningAcrossRounds, roundReasoning]
-            .filter(Boolean)
-            .join('\n\n');
-        }
-
-        // Append assistant tool_calls turn to wire history
-        wireMessages.push({
-          role: 'assistant',
-          content: parsedRound.content || null,
-          tool_calls: pendingCalls.map((tc) => ({
-            id: tc.id,
-            type: 'function',
-            function: { name: tc.name, arguments: tc.arguments || '{}' },
-          })),
-        });
-
-        for (const tc of pendingCalls) {
-          const record: ToolCallRecord = {
-            id: tc.id,
-            name: tc.name,
-            args: tc.arguments || '{}',
-            result: '',
-            status: 'running',
-          };
-          allToolRecords.push(record);
-          callbacks.onToolCallsUpdate?.([...allToolRecords]);
-
-          const execRes = await executeClientTool(
-            tc.name,
-            tc.arguments || '{}',
-            options.toolSettings,
-            signal
-          );
-          record.result = execRes.output;
-          record.status = execRes.ok ? 'done' : 'error';
-          callbacks.onToolCallsUpdate?.([...allToolRecords]);
-
-          wireMessages.push({
-            role: 'tool',
-            tool_call_id: tc.id,
-            name: tc.name,
-            content: execRes.output,
-          });
-        }
-
-        // Continue loop immediately so model generates final answer using tool outputs
-        continue;
       }
 
       const finalParsed = parseThinkTags(accumulatedText);
@@ -1075,16 +954,9 @@ export async function streamChatCompletion(
       callbacks.onComplete({
         content: finalParsed.content,
         reasoning: finalReasoning,
-        toolCalls: allToolRecords.length > 0 ? allToolRecords : undefined,
       });
       return;
     }
-
-    callbacks.onError({
-      code: 'TOOL_LOOP_LIMIT',
-      message: 'Tool calling exceeded the maximum number of rounds without a final answer.',
-      hint: 'Try disabling unneeded tools or rephrasing your request.',
-    });
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       return;

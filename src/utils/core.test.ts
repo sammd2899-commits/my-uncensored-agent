@@ -324,6 +324,7 @@ test('storage defaults enforce Projects-only folder, env-only Supabase config, a
     DEFAULT_BALANCED_ASSISTANT_PROMPT,
     STORAGE_KEYS,
     loadSupabaseConfig,
+    resolveAgentSystemPrompt,
   } = await import('./storage');
 
   assert.deepEqual(
@@ -337,11 +338,77 @@ test('storage defaults enforce Projects-only folder, env-only Supabase config, a
   assert.equal(typeof sb.url, 'string');
   assert.equal(typeof sb.anonKey, 'string');
 
-  // Generous maxTokens + length-obeying balanced default & optimizer prompt
+  // Generous maxTokens + length-obeying balanced default + anti-placeholder optimizer prompt
   assert.ok(DEFAULT_AGENT_SETTINGS.maxTokens >= 3072);
   assert.match(DEFAULT_BALANCED_ASSISTANT_PROMPT, /length|format/i);
-  assert.match(DEFAULT_AGENT_SYSTEM_PROMPT, /length|format/i);
+  assert.match(DEFAULT_AGENT_SYSTEM_PROMPT, /NEVER insert bracketed placeholders/i);
+  assert.match(DEFAULT_AGENT_SYSTEM_PROMPT, /\[Topic\]/);
+  assert.equal(
+    resolveAgentSystemPrompt(
+      "Rewrite the user's message into a clear, efficient prompt that preserves all user intent, nuance, and any explicit length or format instructions (such as 'short answer', 'detailed answer', 'in 2 sentences', or word counts). Return ONLY the rewritten prompt text with no quotes, no preamble, and no explanation."
+    ),
+    DEFAULT_AGENT_SYSTEM_PROMPT
+  );
+  assert.equal(resolveAgentSystemPrompt('Custom user rule'), 'Custom user rule');
   assert.equal(BUILTIN_PERSONAS[0].systemPrompt, DEFAULT_BALANCED_ASSISTANT_PROMPT);
+});
+
+test('personas remove Study Tutor & Ultra-Concise, include Machiavelli with blank code default, and keep private prompt out of localStorage/backups', async () => {
+  const {
+    BUILTIN_PERSONAS,
+    MACHIAVELLI_PERSONA_ID,
+    mergeWithBuiltinPersonas,
+    serializeBackup,
+    createDefaultEndpoints,
+    DEFAULT_AGENT_SETTINGS,
+    DEFAULT_APPEARANCE,
+  } = await import('./storage');
+
+  const ids = BUILTIN_PERSONAS.map((p) => p.id);
+  assert.deepEqual(ids, [
+    'persona-default',
+    'persona-coding',
+    'persona-security',
+    'persona-creator',
+    'machiavelli',
+  ]);
+  assert.equal(ids.includes('persona-tutor'), false);
+  assert.equal(ids.includes('persona-concise'), false);
+
+  const machiavelli = BUILTIN_PERSONAS.find((p) => p.id === MACHIAVELLI_PERSONA_ID);
+  assert.ok(machiavelli);
+  assert.equal(machiavelli.name, 'Machiavelli');
+  assert.equal(machiavelli.systemPrompt, '');
+
+  // Merging from Supabase (preservePrivatePrompt: true) overlays private prompt while keeping all built-ins
+  const fromSupabase = mergeWithBuiltinPersonas(
+    [
+      { id: 'persona-tutor', name: 'Study Tutor', description: '', systemPrompt: 'old', temperature: 0.6, isBuiltin: true },
+      { id: 'persona-concise', name: 'Ultra-Concise', description: '', systemPrompt: 'old', temperature: 0.3, isBuiltin: true },
+      { id: 'machiavelli', name: 'Machiavelli', description: '', systemPrompt: 'RUNTIME_ONLY_PROMPT', temperature: 0.7, isBuiltin: true },
+    ],
+    { preservePrivatePrompt: true }
+  );
+  assert.equal(fromSupabase.some((p) => p.id === 'persona-tutor' || p.id === 'persona-concise'), false);
+  assert.equal(fromSupabase.length, 5);
+  assert.equal(
+    fromSupabase.find((p) => p.id === 'machiavelli')?.systemPrompt,
+    'RUNTIME_ONLY_PROMPT'
+  );
+
+  // Merging from localStorage (preservePrivatePrompt: false) never keeps Machiavelli's private prompt
+  const fromLocal = mergeWithBuiltinPersonas(fromSupabase, { preservePrivatePrompt: false });
+  assert.equal(fromLocal.find((p) => p.id === 'machiavelli')?.systemPrompt, '');
+
+  // Exported backup JSON also scrubs Machiavelli's private prompt
+  const exported = serializeBackup({
+    endpoints: createDefaultEndpoints(),
+    chats: [],
+    personas: fromSupabase,
+    agentSettings: DEFAULT_AGENT_SETTINGS,
+    appearance: DEFAULT_APPEARANCE,
+  });
+  assert.equal(exported.includes('RUNTIME_ONLY_PROMPT'), false);
 });
 
 

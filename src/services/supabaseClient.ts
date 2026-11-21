@@ -458,6 +458,34 @@ export async function deletePersonaFromSupabase(
   await client.from('personas').delete().eq('id', personaId);
 }
 
+export async function fetchPersonaPromptFromSupabase(
+  config: SupabaseConfig,
+  personaId: string
+): Promise<{ ok: true; systemPrompt: string; found: boolean } | { ok: false; error: string }> {
+  const client = getSupabaseClient(config);
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  try {
+    const { data, error } = await client
+      .from('personas')
+      .select('id, system_prompt')
+      .eq('id', personaId)
+      .maybeSingle();
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return {
+      ok: true,
+      systemPrompt: typeof data?.system_prompt === 'string' ? data.system_prompt : '',
+      found: Boolean(data),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to load persona prompt from Supabase.',
+    };
+  }
+}
+
 export async function pushSlashCommandsToSupabase(
   config: SupabaseConfig,
   commands: SlashCommand[]
