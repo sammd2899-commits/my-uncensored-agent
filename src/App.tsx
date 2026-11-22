@@ -256,7 +256,7 @@ export default function App() {
     if (canPersistLocally) saveOnboardingCompleted(onboardingCompleted);
   }, [canPersistLocally, onboardingCompleted]);
 
-  // Apply Dark / Light theme class to <html>
+  // Apply Dark / Light theme class and universal font scale to <html>
   useEffect(() => {
     const root = document.documentElement;
     if (appearance.theme === 'dark') {
@@ -264,7 +264,9 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
-  }, [appearance.theme]);
+    const clampedScale = Math.min(130, Math.max(85, Math.round(Number(appearance.fontScale) || 100)));
+    root.style.fontSize = `${clampedScale}%`;
+  }, [appearance.theme, appearance.fontScale]);
 
   const addToast = useCallback((type: 'success' | 'error' | 'info', message: string) => {
     const id = createId('toast');

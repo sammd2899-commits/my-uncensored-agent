@@ -105,7 +105,7 @@ export function MessageItem({
               onChange={(e) => setEditDraft(e.target.value)}
               rows={3}
               aria-label="Edit message"
-              className="w-full bg-transparent text-[15.5px] sm:text-[16px] leading-7 text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none resize-y"
+              className="w-full bg-transparent text-[0.96875rem] sm:text-[1rem] leading-7 text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none resize-y"
             />
             <div className="flex items-center justify-end gap-2 mt-2">
               <button
@@ -134,7 +134,7 @@ export function MessageItem({
                 {message.attachments.map((att) => (
                   <span
                     key={att.id}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F0F4F9] dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[11px] font-mono text-[#5F6368] dark:text-[#9AA0A6]"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F0F4F9] dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[0.6875rem] font-mono text-[#5F6368] dark:text-[#9AA0A6]"
                   >
                     <FileText className="w-3 h-3 text-[#4285F4]" />
                     <span className="truncate max-w-[160px]">{att.name}</span>
@@ -142,7 +142,7 @@ export function MessageItem({
                 ))}
               </div>
             )}
-            <div className="px-4 sm:px-5 py-3 rounded-3xl rounded-tr-lg bg-[#E9EEF6] dark:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3] text-[15.5px] sm:text-[16px] leading-7 whitespace-pre-wrap break-words">
+            <div className="px-4 sm:px-5 py-3 rounded-3xl rounded-tr-lg bg-[#E9EEF6] dark:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3] text-[0.96875rem] sm:text-[1rem] leading-7 whitespace-pre-wrap break-words">
               {message.content}
             </div>
             <div className="flex items-center gap-1 mt-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity">
@@ -252,7 +252,7 @@ export function MessageItem({
                       </span>
                     </div>
                     {step.output && (
-                      <p className="pl-5.5 text-[11px] text-[#5F6368] dark:text-[#9AA0A6] whitespace-pre-wrap leading-relaxed line-clamp-4">
+                      <p className="pl-5.5 text-[0.6875rem] text-[#5F6368] dark:text-[#9AA0A6] whitespace-pre-wrap leading-relaxed line-clamp-4">
                         {step.output}
                       </p>
                     )}
@@ -291,7 +291,7 @@ export function MessageItem({
                         Used tool: <span className="font-mono">{tc.name}</span>
                       </span>
                       <span
-                        className={`text-[10px] font-mono shrink-0 ${
+                        className={`text-[0.625rem] font-mono shrink-0 ${
                           tc.status === 'error'
                             ? 'text-rose-500'
                             : tc.status === 'done'
@@ -309,7 +309,7 @@ export function MessageItem({
                     />
                   </button>
                   {isOpen && (
-                    <div className="px-3.5 pb-3 pt-2 border-t border-[#DDE3EA] dark:border-[#333537]/80 space-y-2 text-[11px] font-mono">
+                    <div className="px-3.5 pb-3 pt-2 border-t border-[#DDE3EA] dark:border-[#333537]/80 space-y-2 text-[0.6875rem] font-mono">
                       <div>
                         <div className="text-[#5F6368] dark:text-[#9AA0A6] mb-0.5">Arguments</div>
                         <pre className="p-2 rounded-lg bg-white dark:bg-[#131314] text-[#1F1F1F] dark:text-[#E3E3E3] overflow-x-auto whitespace-pre-wrap">
@@ -479,7 +479,7 @@ export function MessageItem({
             </button>
 
             {message.modelId && (
-              <span className="ml-auto text-[11px] font-mono text-[#5F6368]/80 dark:text-[#9AA0A6]/75 truncate max-w-[160px] sm:max-w-[200px]">
+              <span className="ml-auto text-[0.6875rem] font-mono text-[#5F6368]/80 dark:text-[#9AA0A6]/75 truncate max-w-[160px] sm:max-w-[200px]">
                 {message.modelId}
               </span>
             )}

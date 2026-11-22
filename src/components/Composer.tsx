@@ -354,7 +354,7 @@ export function Composer({
                     </span>
                     <span className="text-xs font-medium truncate">{cmd.label}</span>
                   </div>
-                  <span className="text-[11px] opacity-70 truncate hidden sm:inline max-w-[260px]">
+                  <span className="text-[0.6875rem] opacity-70 truncate hidden sm:inline max-w-[260px]">
                     {cmd.description}
                   </span>
                 </button>
@@ -380,7 +380,7 @@ export function Composer({
                     Redesigned Prompt Ready
                   </span>
                   {previewSavings && previewSavings.savedChars > 0 && (
-                    <span className="text-[11px] font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6] truncate">
+                    <span className="text-[0.6875rem] font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6] truncate">
                       · {previewSavings.savedPercent}% shorter
                     </span>
                   )}
@@ -463,7 +463,7 @@ export function Composer({
                   className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-white dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
                 >
                   <FileText className="w-3.5 h-3.5 text-[#4285F4] shrink-0" />
-                  <span className="truncate max-w-[150px] font-mono text-[11px]">{att.name}</span>
+                  <span className="truncate max-w-[150px] font-mono text-[0.6875rem]">{att.name}</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -502,7 +502,7 @@ export function Composer({
               rows={1}
               placeholder="Ask anything..."
               aria-label="Message input"
-              className="block w-full min-h-[38px] max-h-[160px] px-1 py-1 bg-transparent text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368] dark:placeholder:text-[#9AA0A6] text-[16px] leading-6 resize-none outline-none border-0 relative z-10"
+              className="block w-full min-h-[38px] max-h-[160px] px-1 py-1 bg-transparent text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368] dark:placeholder:text-[#9AA0A6] text-[1rem] leading-6 resize-none outline-none border-0 relative z-10"
             />
           </div>
 
@@ -573,21 +573,21 @@ export function Composer({
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: 4, scale: 0.98 }}
                       transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
-                      className="fixed left-3 right-3 bottom-24 sm:absolute sm:left-0 sm:right-auto sm:bottom-full sm:mb-2 sm:w-80 z-50 rounded-2xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] shadow-2xl p-2.5 space-y-2.5 max-h-[70vh] overflow-y-auto"
+                      className="fixed left-3 right-3 bottom-24 sm:absolute sm:left-0 sm:right-auto sm:bottom-full sm:mb-2 sm:w-96 z-50 rounded-2xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] shadow-2xl p-3.5 space-y-3 max-h-[72vh] overflow-y-auto"
                     >
                       {creatingPersona ? (
-                        <form onSubmit={handleCreateCustomPersona} className="p-1 space-y-2.5">
+                        <form onSubmit={handleCreateCustomPersona} className="p-1 space-y-3">
                           <div className="flex items-center justify-between">
-                            <span className="text-xs font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                            <span className="text-[1rem] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                               Create Custom Persona
                             </span>
                             <button
                               type="button"
                               onClick={() => setCreatingPersona(false)}
                               aria-label="Cancel custom persona"
-                              className="p-1 rounded-lg text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] cursor-pointer"
+                              className="p-1.5 rounded-lg text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] cursor-pointer"
                             >
-                              <X className="w-3.5 h-3.5" />
+                              <X className="w-4 h-4" />
                             </button>
                           </div>
 
@@ -597,7 +597,7 @@ export function Composer({
                             onChange={(e) => setPersonaName(e.target.value)}
                             placeholder="Persona Name (e.g. Rust Architect)"
                             required
-                            className="w-full h-9 px-3 rounded-xl bg-[#F0F4F9] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+                            className="w-full h-11 px-3.5 rounded-xl bg-[#F0F4F9] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
                           />
 
                           <input
@@ -605,7 +605,7 @@ export function Composer({
                             value={personaDesc}
                             onChange={(e) => setPersonaDesc(e.target.value)}
                             placeholder="Short description (optional)"
-                            className="w-full h-9 px-3 rounded-xl bg-[#F0F4F9] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+                            className="w-full h-11 px-3.5 rounded-xl bg-[#F0F4F9] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
                           />
 
                           <textarea
@@ -614,10 +614,10 @@ export function Composer({
                             onChange={(e) => setPersonaPrompt(e.target.value)}
                             placeholder="System prompt instructions..."
                             required
-                            className="w-full p-2.5 rounded-xl bg-[#F0F4F9] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+                            className="w-full p-3 rounded-xl bg-[#F0F4F9] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] leading-relaxed text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
                           />
 
-                          <div className="flex items-center justify-between text-xs px-1">
+                          <div className="flex items-center justify-between text-[0.875rem] px-1">
                             <span className="text-[#5F6368] dark:text-[#9AA0A6]">Default Temp</span>
                             <div className="flex items-center gap-2">
                               <input
@@ -629,21 +629,21 @@ export function Composer({
                                 onChange={(e) => setPersonaTemp(Number(e.target.value))}
                                 className="w-24 accent-[#1A73E8]"
                               />
-                              <span className="font-mono w-8 text-right">{personaTemp.toFixed(2)}</span>
+                              <span className="font-mono w-10 text-right">{personaTemp.toFixed(2)}</span>
                             </div>
                           </div>
 
-                          <div className="flex justify-end gap-1.5 pt-1">
+                          <div className="flex justify-end gap-2 pt-1">
                             <button
                               type="button"
                               onClick={() => setCreatingPersona(false)}
-                              className="h-8 px-3 rounded-xl text-xs text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] cursor-pointer"
+                              className="h-10 px-4 rounded-xl text-[0.875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] cursor-pointer"
                             >
                               Cancel
                             </button>
                             <button
                               type="submit"
-                              className="h-8 px-3.5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-xs font-medium cursor-pointer"
+                              className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[0.875rem] font-medium cursor-pointer"
                             >
                               Save Persona
                             </button>
@@ -652,13 +652,13 @@ export function Composer({
                       ) : (
                         <>
                           {/* Agent Mode Section */}
-                          <div className="space-y-1.5">
-                            <div className="px-1 flex items-center justify-between">
-                              <span className="text-xs font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5">
-                                <Wand2 className="w-3.5 h-3.5 text-[#9B72CB]" />
+                          <div className="space-y-2">
+                            <div className="px-1 flex items-center justify-between gap-2">
+                              <span className="text-[1rem] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-2">
+                                <Wand2 className="w-4 h-4 text-[#9B72CB] shrink-0" />
                                 <span>Agent Mode</span>
                               </span>
-                              <span className="text-[11px] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
+                              <span className="text-[0.875rem] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
                                 {!agentSettings.enabled
                                   ? 'Off'
                                   : agentSettings.mode === 'autonomous-loop'
@@ -670,7 +670,7 @@ export function Composer({
                               <button
                                 type="button"
                                 onClick={() => onSetAgentMode(false)}
-                                className={`h-8 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                                className={`py-2.5 px-2 rounded-lg text-[0.96875rem] font-medium transition-colors cursor-pointer ${
                                   !agentSettings.enabled
                                     ? 'bg-white dark:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3] shadow-sm'
                                     : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
@@ -681,7 +681,7 @@ export function Composer({
                               <button
                                 type="button"
                                 onClick={() => onSetAgentMode(true, 'prompt-optimizer')}
-                                className={`h-8 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                                className={`py-2.5 px-2 rounded-lg text-[0.96875rem] font-medium transition-colors cursor-pointer ${
                                   agentSettings.enabled && agentSettings.mode === 'prompt-optimizer'
                                     ? 'bg-[#9B72CB]/20 text-[#7B4DB8] dark:text-[#D5B5FF] font-semibold'
                                     : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
@@ -692,7 +692,7 @@ export function Composer({
                               <button
                                 type="button"
                                 onClick={() => onSetAgentMode(true, 'autonomous-loop')}
-                                className={`h-8 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                                className={`py-2.5 px-2 rounded-lg text-[0.96875rem] font-medium transition-colors cursor-pointer ${
                                   agentSettings.enabled && agentSettings.mode === 'autonomous-loop'
                                     ? 'bg-[#9B72CB]/20 text-[#7B4DB8] dark:text-[#D5B5FF] font-semibold'
                                     : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
@@ -706,28 +706,28 @@ export function Composer({
                           <div className="border-t border-[#DDE3EA] dark:border-[#333537]" />
 
                           {/* Personas / Profiles Section */}
-                          <div className="space-y-1">
-                            <div className="px-1 pb-0.5 flex items-center justify-between">
-                              <span className="text-xs font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5">
-                                <Sparkles className="w-3.5 h-3.5 text-[#4285F4]" />
+                          <div className="space-y-1.5">
+                            <div className="px-1 pb-0.5 flex items-center justify-between gap-2">
+                              <span className="text-[1rem] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-2">
+                                <Sparkles className="w-4 h-4 text-[#4285F4] shrink-0" />
                                 <span>Personas / Profiles</span>
                               </span>
                               <button
                                 type="button"
                                 onClick={() => setCreatingPersona(true)}
-                                className="text-[11px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
+                                className="text-[0.875rem] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
                               >
                                 + New
                               </button>
                             </div>
 
-                            <div className="space-y-0.5">
+                            <div className="space-y-1">
                               {personas.map((persona) => {
                                 const selected = persona.id === activePersona?.id;
                                 return (
                                   <div
                                     key={persona.id}
-                                    className={`group flex items-center gap-1 rounded-xl transition-colors ${
+                                    className={`group flex items-center gap-1.5 rounded-xl transition-colors ${
                                       selected
                                         ? 'bg-[#D3E3FD] dark:bg-[#004A77]/55 text-[#041E49] dark:text-[#C2E7FF]'
                                         : 'hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3]'
@@ -741,27 +741,29 @@ export function Composer({
                                         onSelectPersona(persona);
                                         setToolsOpen(false);
                                       }}
-                                      className="flex-1 min-w-0 px-2.5 py-2 text-left cursor-pointer"
+                                      className="flex-1 min-w-0 px-3 py-2.5 text-left cursor-pointer"
                                     >
                                       <div className="flex items-center justify-between gap-2">
-                                        <span className="text-xs font-medium truncate">{persona.name}</span>
-                                        <span className="text-[10px] font-mono opacity-70 shrink-0">
+                                        <span className="text-[0.96875rem] font-medium truncate">
+                                          {persona.name}
+                                        </span>
+                                        <span className="text-[0.875rem] font-mono opacity-75 shrink-0">
                                           T={persona.temperature.toFixed(1)}
                                         </span>
                                       </div>
-                                      <p className="text-[11px] opacity-75 truncate mt-0.5">
+                                      <p className="text-[0.875rem] opacity-80 leading-snug line-clamp-2 mt-0.5">
                                         {persona.description}
                                       </p>
                                     </button>
-                                    {selected && <Check className="w-3.5 h-3.5 mr-2 shrink-0" />}
+                                    {selected && <Check className="w-4 h-4 mr-2.5 shrink-0" />}
                                     {!persona.isBuiltin && (
                                       <button
                                         type="button"
                                         onClick={() => onDeletePersona(persona.id)}
                                         aria-label={`Delete persona ${persona.name}`}
-                                        className="p-1.5 mr-1 rounded-lg text-[#5F6368] hover:text-rose-500 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
+                                        className="p-2 mr-1 rounded-lg text-[#5F6368] hover:text-rose-500 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
                                       >
-                                        <Trash2 className="w-3.5 h-3.5" />
+                                        <Trash2 className="w-4 h-4" />
                                       </button>
                                     )}
                                   </div>
@@ -770,14 +772,14 @@ export function Composer({
                             </div>
 
                             {onOpenMarketplace && (
-                              <div className="pt-1 border-t border-[#DDE3EA]/80 dark:border-[#333537]/80">
+                              <div className="pt-1.5 border-t border-[#DDE3EA]/80 dark:border-[#333537]/80">
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setToolsOpen(false);
                                     onOpenMarketplace();
                                   }}
-                                  className="w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] transition-colors cursor-pointer"
+                                  className="w-full px-3 py-2.5 rounded-xl text-left text-[0.875rem] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] transition-colors cursor-pointer"
                                 >
                                   Browse Library →
                                 </button>
@@ -789,9 +791,9 @@ export function Composer({
                           {estimatedTokens > 0 && (
                             <>
                               <div className="border-t border-[#DDE3EA] dark:border-[#333537]" />
-                              <div className="flex items-center justify-between gap-2 px-1">
+                              <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-0.5">
                                 <span
-                                  className={`text-[11px] font-mono tabular-nums ${
+                                  className={`text-[0.875rem] font-mono tabular-nums ${
                                     highContextUsage
                                       ? 'text-amber-600 dark:text-amber-300 font-medium'
                                       : 'text-[#5F6368] dark:text-[#9AA0A6]'
@@ -807,12 +809,12 @@ export function Composer({
                                       setToolsOpen(false);
                                       onCompactChat();
                                     }}
-                                    className="h-7 px-2.5 rounded-lg bg-[#F0F4F9] dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] text-[11px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
+                                    className="py-2 px-3 rounded-xl bg-[#F0F4F9] dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] text-[0.875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer"
                                   >
                                     {isCompacting ? (
-                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                     ) : (
-                                      <Minimize2 className="w-3 h-3" />
+                                      <Minimize2 className="w-3.5 h-3.5" />
                                     )}
                                     <span>Compact Chat</span>
                                   </button>

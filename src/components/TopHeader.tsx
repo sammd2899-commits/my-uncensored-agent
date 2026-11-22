@@ -61,7 +61,7 @@ export function TopHeader({
           <Menu className="w-5 h-5" />
         </button>
 
-        <span className="text-[17px] font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3] whitespace-nowrap shrink-0 pl-0.5 sm:pl-1">
+        <span className="text-[1.0625rem] font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3] whitespace-nowrap shrink-0 pl-0.5 sm:pl-1">
           Lumina
         </span>
 

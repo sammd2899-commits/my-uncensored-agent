@@ -244,10 +244,10 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     1
                   </span>
                   <div className="min-w-0 space-y-1">
-                    <h3 className="text-sm sm:text-[15px] font-semibold text-[#E3E3E3]">
+                    <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
                       Create &amp; Configure Notebook on Kaggle
                     </h3>
-                    <p className="text-xs sm:text-[13px] text-[#9AA0A6] leading-relaxed">
+                    <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
                       Sign in to{' '}
                       <a
                         href="https://www.kaggle.com/"
@@ -273,7 +273,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                       <SlidersHorizontal className="w-3.5 h-3.5 text-[#9AA0A6]" aria-hidden="true" />
                       <span>Notebook Options</span>
                     </div>
-                    <span className="text-[11px] text-[#9AA0A6]">Right sidebar</span>
+                    <span className="text-[0.6875rem] text-[#9AA0A6]">Right sidebar</span>
                   </div>
 
                   <div className="space-y-2.5">
@@ -281,7 +281,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#4285F4]/10 border border-[#4285F4]/40 px-3 py-2">
                       <div>
                         <div className="text-xs font-medium text-[#E3E3E3]">Accelerator</div>
-                        <div className="text-[11px] text-[#9AA0A6]">Required for 22.4 GB model</div>
+                        <div className="text-[0.6875rem] text-[#9AA0A6]">Required for 22.4 GB model</div>
                       </div>
                       <div className="inline-flex items-center gap-2 rounded-md bg-[#1E1F20] border border-[#4285F4]/50 px-2.5 py-1 text-xs font-mono text-[#8AB4F8]">
                         <span>GPU T4 x2</span>
@@ -306,7 +306,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     <div className="flex items-center justify-between gap-2 rounded-lg bg-[#1E1F20]/70 border border-[#333537] px-3 py-2">
                       <div className="text-xs font-medium text-[#E3E3E3]">Internet</div>
                       <div className="inline-flex items-center gap-2">
-                        <span className="text-[11px] font-medium text-emerald-400">ON</span>
+                        <span className="text-[0.6875rem] font-medium text-emerald-400">ON</span>
                         <span
                           aria-hidden="true"
                           className="w-8 h-4.5 rounded-full bg-emerald-500 p-0.5 flex items-center justify-end"
@@ -342,10 +342,10 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     2
                   </span>
                   <div className="min-w-0 space-y-1">
-                    <h3 className="text-sm sm:text-[15px] font-semibold text-[#E3E3E3]">
+                    <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
                       Add Your Ngrok Token (One-Time Secret)
                     </h3>
-                    <p className="text-xs sm:text-[13px] text-[#9AA0A6] leading-relaxed">
+                    <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
                       In Kaggle&apos;s top menu bar, click{' '}
                       <strong className="text-[#E3E3E3] font-medium">Add-ons → Secrets → Add Secret</strong>.
                       Paste your token from{' '}
@@ -367,7 +367,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                   aria-label="Kaggle Secrets dialog preview"
                   className="rounded-xl border border-[#333537] bg-[#131314] p-3.5 space-y-3"
                 >
-                  <div className="flex items-center gap-1.5 text-[11px] text-[#9AA0A6] border-b border-[#333537]/80 pb-2">
+                  <div className="flex items-center gap-1.5 text-[0.6875rem] text-[#9AA0A6] border-b border-[#333537]/80 pb-2">
                     <span className="text-[#E3E3E3] font-medium">Add-ons</span>
                     <span aria-hidden="true">›</span>
                     <span className="text-[#E3E3E3] font-medium">Secrets</span>
@@ -378,7 +378,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {/* Label field with 1-click Copy */}
                     <div className="space-y-1">
-                      <div className="text-[11px] text-[#9AA0A6]">Label</div>
+                      <div className="text-[0.6875rem] text-[#9AA0A6]">Label</div>
                       <div className="flex items-center justify-between gap-2 h-9 px-2.5 rounded-lg bg-[#1E1F20] border border-[#4285F4]/45">
                         <code className="text-xs font-mono text-[#E3E3E3] truncate">
                           NGROK_AUTHTOKEN
@@ -387,7 +387,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                           type="button"
                           onClick={() => handleCopy('secretLabel', 'NGROK_AUTHTOKEN')}
                           aria-label="Copy NGROK_AUTHTOKEN label"
-                          className="h-7 px-2 rounded-md bg-[#282A2C] hover:bg-[#333537] text-[11px] font-medium text-[#E3E3E3] inline-flex items-center gap-1 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
+                          className="h-7 px-2 rounded-md bg-[#282A2C] hover:bg-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
                         >
                           {copiedKey === 'secretLabel' ? (
                             <>
@@ -406,7 +406,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
 
                     {/* Value field */}
                     <div className="space-y-1">
-                      <div className="text-[11px] text-[#9AA0A6]">Value</div>
+                      <div className="text-[0.6875rem] text-[#9AA0A6]">Value</div>
                       <div className="flex items-center h-9 px-2.5 rounded-lg bg-[#1E1F20] border border-[#333537] text-xs font-mono text-[#9AA0A6] truncate">
                         paste token from Ngrok link above
                       </div>
@@ -435,10 +435,10 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     3
                   </span>
                   <div className="min-w-0 space-y-1">
-                    <h3 className="text-sm sm:text-[15px] font-semibold text-[#E3E3E3]">
+                    <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
                       Paste &amp; Run the Single All-in-One Script
                     </h3>
-                    <p className="text-xs sm:text-[13px] text-[#9AA0A6] leading-relaxed">
+                    <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
                       Create <strong className="text-[#E3E3E3] font-medium">ONE code cell</strong>, paste this script,
                       and click <strong className="text-[#E3E3E3] font-medium inline-flex items-center gap-1">Run <Play className="w-3 h-3 fill-current inline" aria-hidden="true" /></strong>.
                       It automatically installs <code className="font-mono text-[#E3E3E3]">llama.cpp</code>, downloads the 22.4 GB Qwen3.8-27B model, starts both T4 GPUs, opens Ngrok, and stays awake for 2 hours.
@@ -475,7 +475,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                       )}
                     </button>
                   </div>
-                  <pre className="p-3.5 text-[11.5px] leading-relaxed font-mono text-[#E3E3E3] overflow-x-auto max-h-72 overflow-y-auto select-all">
+                  <pre className="p-3.5 text-[0.71875rem] leading-relaxed font-mono text-[#E3E3E3] overflow-x-auto max-h-72 overflow-y-auto select-all">
                     <code>{KAGGLE_SETUP_SCRIPT}</code>
                   </pre>
                 </div>
@@ -488,10 +488,10 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     4
                   </span>
                   <div className="min-w-0 space-y-1">
-                    <h3 className="text-sm sm:text-[15px] font-semibold text-[#E3E3E3]">
+                    <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
                       Paste Your Details, Test &amp; Save
                     </h3>
-                    <p className="text-xs sm:text-[13px] text-[#9AA0A6] leading-relaxed">
+                    <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
                       Wait ~1–2 minutes for Kaggle to print your connection block, then close this guide,
                       paste the three values into the Custom Endpoints form, and click{' '}
                       <strong className="text-[#E3E3E3] font-medium">Test</strong> followed by{' '}
@@ -507,19 +507,19 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                 >
                   <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
                     <div className="min-w-0">
-                      <div className="text-[11px] text-[#9AA0A6]">Endpoint URL (printed by Kaggle)</div>
+                      <div className="text-[0.6875rem] text-[#9AA0A6]">Endpoint URL (printed by Kaggle)</div>
                       <div className="text-xs font-mono text-[#8AB4F8] truncate mt-0.5">
                         https://xxxx.ngrok-free.app/v1
                       </div>
                     </div>
-                    <span className="text-[11px] text-[#9AA0A6] whitespace-nowrap shrink-0">
+                    <span className="text-[0.6875rem] text-[#9AA0A6] whitespace-nowrap shrink-0">
                       Copy from output
                     </span>
                   </div>
 
                   <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
                     <div className="min-w-0">
-                      <div className="text-[11px] text-[#9AA0A6]">Default Model</div>
+                      <div className="text-[0.6875rem] text-[#9AA0A6]">Default Model</div>
                       <div className="text-xs font-mono text-[#E3E3E3] truncate mt-0.5">
                         huihui-qwen3.8-27b
                       </div>
@@ -528,7 +528,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                       type="button"
                       onClick={() => handleCopy('modelId', 'huihui-qwen3.8-27b')}
                       aria-label="Copy Model ID huihui-qwen3.8-27b"
-                      className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[11px] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
+                      className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
                     >
                       {copiedKey === 'modelId' ? (
                         <>
@@ -546,7 +546,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
 
                   <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
                     <div className="min-w-0">
-                      <div className="text-[11px] text-[#9AA0A6]">API Key</div>
+                      <div className="text-[0.6875rem] text-[#9AA0A6]">API Key</div>
                       <div className="text-xs font-mono text-[#E3E3E3] truncate mt-0.5">
                         lm-studio
                       </div>
@@ -555,7 +555,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                       type="button"
                       onClick={() => handleCopy('apiKey', 'lm-studio')}
                       aria-label="Copy API Key lm-studio"
-                      className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[11px] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
+                      className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
                     >
                       {copiedKey === 'apiKey' ? (
                         <>

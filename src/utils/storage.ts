@@ -68,9 +68,19 @@ export const DEFAULT_AGENT_SETTINGS: AgentModeSettings = {
   kaggleTimerEnabled: true,
 };
 
+export const FONT_SCALE_MIN = 85;
+export const FONT_SCALE_MAX = 130;
+
+export function clampFontScale(value: unknown): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return 100;
+  return Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, Math.round(num)));
+}
+
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   theme: 'dark',
   compactMode: false,
+  fontScale: 100,
 };
 
 export const DEFAULT_TOOL_SETTINGS: ToolSettings = {
@@ -296,6 +306,7 @@ export function loadAppearance(): AppearanceSettings {
   return {
     ...DEFAULT_APPEARANCE,
     ...stored,
+    fontScale: clampFontScale(stored.fontScale ?? DEFAULT_APPEARANCE.fontScale),
   };
 }
 
@@ -592,6 +603,7 @@ export function parseBackupJson(raw: string): { ok: true; data: BackupPayload } 
         appearance: {
           ...DEFAULT_APPEARANCE,
           ...(parsed.appearance ?? {}),
+          fontScale: clampFontScale(parsed.appearance?.fontScale ?? DEFAULT_APPEARANCE.fontScale),
         },
         toolSettings: parsed.toolSettings
           ? {

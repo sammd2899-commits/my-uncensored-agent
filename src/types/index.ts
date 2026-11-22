@@ -46,6 +46,7 @@ export type ThemeMode = 'dark' | 'light';
 export interface AppearanceSettings {
   theme: ThemeMode;
   compactMode: boolean;
+  fontScale: number; // Percentage scale (85 - 130), default 100
 }
 
 export type ToolId = 'calculator' | 'datetime' | 'url_reader' | 'web_search';

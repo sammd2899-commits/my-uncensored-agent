@@ -161,7 +161,7 @@ export function CanvasPreviewPanel({
                 <span className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
                   {artifact.title || 'Live Canvas Preview'}
                 </span>
-                <span className="px-2 py-0.5 rounded-md bg-[#F0F4F9] dark:bg-[#282A2C] text-[11px] font-mono uppercase text-[#5F6368] dark:text-[#9AA0A6]">
+                <span className="px-2 py-0.5 rounded-md bg-[#F0F4F9] dark:bg-[#282A2C] text-[0.6875rem] font-mono uppercase text-[#5F6368] dark:text-[#9AA0A6]">
                   {artifact.language}
                 </span>
               </div>
@@ -239,7 +239,7 @@ export function CanvasPreviewPanel({
             {/* Canvas Body */}
             <div className="flex-1 min-h-0 overflow-hidden bg-white dark:bg-[#131314]">
               {viewMode === 'code' ? (
-                <div className="h-full overflow-auto p-4 font-mono text-xs sm:text-[13px] leading-relaxed text-[#1F1F1F] dark:text-[#E3E3E3]">
+                <div className="h-full overflow-auto p-4 font-mono text-xs sm:text-[0.8125rem] leading-relaxed text-[#1F1F1F] dark:text-[#E3E3E3]">
                   <pre className="m-0 whitespace-pre-wrap break-words">
                     <code>{artifact.code}</code>
                   </pre>

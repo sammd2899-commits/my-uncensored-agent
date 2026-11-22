@@ -301,7 +301,7 @@ export function OnboardingWizardModal({
                         <button
                           type="button"
                           onClick={() => setGuideOpen(true)}
-                          className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[11px] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                          className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <BookOpen className="w-3.5 h-3.5 text-[#8AB4F8]" />
                           <span>Guide</span>
@@ -404,7 +404,7 @@ export function OnboardingWizardModal({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 text-[11px] text-[#9AA0A6]">
+                    <div className="flex items-center gap-1.5 text-[0.6875rem] text-[#9AA0A6]">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                       <span>Your endpoint keys are stored privately under your account only.</span>
                     </div>

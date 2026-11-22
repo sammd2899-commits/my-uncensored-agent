@@ -417,7 +417,7 @@ export function SettingsModal({
         <button
           type="button"
           onClick={onClose}
-          className="flex-1 min-h-[42px] px-3 rounded-xl flex items-center gap-2 text-[15px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] transition-colors cursor-pointer whitespace-nowrap"
+          className="flex-1 min-h-[42px] px-3 rounded-xl flex items-center gap-2 text-[0.9375rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] transition-colors cursor-pointer whitespace-nowrap"
         >
           <ArrowLeft className="w-4 h-4 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
           <span>Back to app</span>
@@ -437,7 +437,7 @@ export function SettingsModal({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search"
             aria-label="Search settings"
-            className="w-full h-10 pl-10 pr-8 rounded-full bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368] dark:placeholder:text-[#9AA0A6] focus:outline-none focus:border-[#4285F4]"
+            className="w-full h-10 pl-10 pr-8 rounded-full bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368] dark:placeholder:text-[#9AA0A6] focus:outline-none focus:border-[#4285F4]"
           />
           {searchQuery && (
             <button
@@ -459,13 +459,13 @@ export function SettingsModal({
       >
         {filteredGroups.length === 0 ? (
           <div className="px-3 py-6 text-center space-y-2">
-            <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6]">
+            <p className="text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6]">
               No matching sections
             </p>
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              className="text-[14px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
+              className="text-[0.875rem] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
             >
               Clear search
             </button>
@@ -473,7 +473,7 @@ export function SettingsModal({
         ) : (
           filteredGroups.map((group) => (
             <div key={group.title} className="space-y-1">
-              <div className="px-3 pb-1 text-[13px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+              <div className="px-3 pb-1 text-[0.8125rem] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
                 {group.title}
               </div>
               <ul className="space-y-0.5" role="list">
@@ -486,7 +486,7 @@ export function SettingsModal({
                         type="button"
                         onClick={() => handleSelectTab(item.id, isMobile)}
                         aria-current={active ? 'page' : undefined}
-                        className={`w-full flex items-center gap-3 px-3 py-2.5 min-h-[44px] rounded-xl text-[15px] text-left transition-colors cursor-pointer ${
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 min-h-[44px] rounded-xl text-[0.9375rem] text-left transition-colors cursor-pointer ${
                           active
                             ? 'bg-[#D3E3FD] dark:bg-[#282A2C] text-[#041E49] dark:text-[#E3E3E3] font-medium'
                             : 'text-[#5F6368] dark:text-[#C4C7C5] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]/65'
@@ -600,7 +600,7 @@ export function SettingsModal({
                       const ok = await install();
                       if (ok) onToast('success', 'Lumina installed on your device!');
                     }}
-                    className="h-9 px-3.5 rounded-full bg-[#1A73E8]/12 hover:bg-[#1A73E8]/20 border border-[#4285F4]/35 text-[14px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                    className="h-9 px-3.5 rounded-full bg-[#1A73E8]/12 hover:bg-[#1A73E8]/20 border border-[#4285F4]/35 text-[0.875rem] font-medium text-[#1A73E8] dark:text-[#8AB4F8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                   >
                     <Smartphone className="w-4 h-4" />
                     <span>Install App</span>
@@ -610,7 +610,7 @@ export function SettingsModal({
                   <button
                     type="button"
                     onClick={() => setShowIosInstallTip((prev) => !prev)}
-                    className="h-9 px-3.5 rounded-full bg-[#F0F4F9] dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[14px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                    className="h-9 px-3.5 rounded-full bg-[#F0F4F9] dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[0.875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                   >
                     <Smartphone className="w-4 h-4 text-[#4285F4]" />
                     <span>Install App</span>
@@ -624,7 +624,7 @@ export function SettingsModal({
                   aria-label="Back to app"
                   className={`${
                     desktopSidebarOpen ? 'md:hidden' : 'inline-flex'
-                  } inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-[14px] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#F0F4F9] dark:hover:bg-[#282A2C] transition-colors cursor-pointer whitespace-nowrap`}
+                  } inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-[0.875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#F0F4F9] dark:hover:bg-[#282A2C] transition-colors cursor-pointer whitespace-nowrap`}
                 >
                   <X className="w-4.5 h-4.5" />
                   <span className="hidden sm:inline">Back to app</span>
@@ -633,7 +633,7 @@ export function SettingsModal({
             </header>
 
             {showIosInstallTip && !isInstalled && (
-              <div className="px-4 sm:px-6 py-3 bg-[#1A73E8]/10 border-b border-[#4285F4]/25 flex items-center justify-between gap-3 text-[14px] sm:text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3]">
+              <div className="px-4 sm:px-6 py-3 bg-[#1A73E8]/10 border-b border-[#4285F4]/25 flex items-center justify-between gap-3 text-[0.875rem] sm:text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3]">
                 <span>
                   On iOS Safari, tap <strong>Share</strong> then{' '}
                   <strong>Add to Home Screen</strong> to install Lumina.
@@ -747,14 +747,14 @@ export function SettingsModal({
                       <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                         Agent Mode — Optimizer &amp; Autonomous Loop
                       </h3>
-                      <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
+                      <p className="text-[0.9375rem] sm:text-[0.96875rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                         Choose between fast 2-step Prompt Optimization or a multi-step Plan → Execute → Synthesize Autonomous Agent Loop.
                       </p>
                     </div>
 
                     {/* Agent Mode Strategy */}
                     <div className="space-y-2.5">
-                      <span className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+                      <span className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
                         Agent Strategy
                       </span>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -769,10 +769,10 @@ export function SettingsModal({
                               : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70'
                           }`}
                         >
-                          <div className="text-[15px] sm:text-[15.5px] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                          <div className="text-[0.9375rem] sm:text-[0.96875rem] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                             Prompt Optimizer
                           </div>
-                          <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
+                          <p className="text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                             Rewrites raw prompts concisely, then streams the final answer immediately.
                           </p>
                         </button>
@@ -788,10 +788,10 @@ export function SettingsModal({
                               : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70'
                           }`}
                         >
-                          <div className="text-[15px] sm:text-[15.5px] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                          <div className="text-[0.9375rem] sm:text-[0.96875rem] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                             Autonomous Loop
                           </div>
-                          <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
+                          <p className="text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                             Plans 2–4 sequential steps, executes each against your Custom Endpoint, and synthesizes the final reply.
                           </p>
                         </button>
@@ -800,7 +800,7 @@ export function SettingsModal({
 
                     {/* Execution Mode Selector */}
                     <div className="space-y-2.5">
-                      <span className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+                      <span className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
                         Prompt Optimizer Execution Mode
                       </span>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -815,10 +815,10 @@ export function SettingsModal({
                               : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70'
                           }`}
                         >
-                          <div className="text-[15px] sm:text-[15.5px] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                          <div className="text-[0.9375rem] sm:text-[0.96875rem] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                             Auto-Send
                           </div>
-                          <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
+                          <p className="text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                             Automatically redesigns and dispatches the prompt immediately.
                           </p>
                         </button>
@@ -837,10 +837,10 @@ export function SettingsModal({
                               : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70'
                           }`}
                         >
-                          <div className="text-[15px] sm:text-[15.5px] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                          <div className="text-[0.9375rem] sm:text-[0.96875rem] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                             Preview &amp; Edit
                           </div>
-                          <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
+                          <p className="text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                             Shows the redesigned prompt above the composer so you can Send, Edit, or Use Original.
                           </p>
                         </button>
@@ -852,7 +852,7 @@ export function SettingsModal({
                       <div className="flex items-center justify-between gap-2">
                         <label
                           htmlFor="agent-system-prompt"
-                          className="text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6]"
+                          className="text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6]"
                         >
                           Optimizer System Instructions
                         </label>
@@ -865,7 +865,7 @@ export function SettingsModal({
                             });
                             onToast('info', 'Restored default Agent Mode instructions.');
                           }}
-                          className="inline-flex items-center gap-1.5 text-[14px] sm:text-[15px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
+                          className="inline-flex items-center gap-1.5 text-[0.875rem] sm:text-[0.9375rem] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
                         >
                           <RotateCcw className="w-4 h-4" />
                           <span>Reset to Default</span>
@@ -878,7 +878,7 @@ export function SettingsModal({
                         onChange={(e) =>
                           onUpdateAgentSettings({ ...agentSettings, systemPrompt: e.target.value })
                         }
-                        className="w-full p-4 rounded-2xl bg-[#F0F4F9]/60 dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] leading-relaxed focus:outline-none focus:border-[#4285F4]"
+                        className="w-full p-4 rounded-2xl bg-[#F0F4F9]/60 dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] leading-relaxed focus:outline-none focus:border-[#4285F4]"
                       />
                     </div>
                   </div>
@@ -890,13 +890,13 @@ export function SettingsModal({
                       <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                         Appearance
                       </h3>
-                      <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
+                      <p className="text-[0.9375rem] sm:text-[0.96875rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                         Customize theme contrast and chat message density.
                       </p>
                     </div>
 
                     <div className="space-y-2.5">
-                      <span className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+                      <span className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
                         Theme
                       </span>
                       <div className="grid grid-cols-2 gap-3">
@@ -912,10 +912,10 @@ export function SettingsModal({
                         >
                           <Moon className="w-5 h-5 text-[#8AB4F8] shrink-0" />
                           <div className="text-left">
-                            <div className="text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                            <div className="text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                               Dark
                             </div>
-                            <div className="text-[14px] text-[#5F6368] dark:text-[#9AA0A6]">
+                            <div className="text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6]">
                               #131314 canvas
                             </div>
                           </div>
@@ -933,10 +933,10 @@ export function SettingsModal({
                         >
                           <Sun className="w-5 h-5 text-amber-500 shrink-0" />
                           <div className="text-left">
-                            <div className="text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                            <div className="text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                               Light
                             </div>
-                            <div className="text-[14px] text-[#5F6368] dark:text-[#9AA0A6]">
+                            <div className="text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6]">
                               Clean daylight
                             </div>
                           </div>
@@ -944,12 +944,102 @@ export function SettingsModal({
                       </div>
                     </div>
 
+                    <div className="space-y-3 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 p-4 sm:p-5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                            Universal Font Size
+                          </div>
+                          <p className="text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
+                            Scales chat messages, sidebar, popovers, inputs, and settings together.
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[0.9375rem] font-mono font-semibold tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3]">
+                            {Math.round(appearance.fontScale || 100)}%
+                          </span>
+                          {(appearance.fontScale || 100) !== 100 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateAppearance({ ...appearance, fontScale: 100 })
+                              }
+                              className="text-[0.875rem] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        {[
+                          { label: 'Small', value: 90 },
+                          { label: 'Default', value: 100 },
+                          { label: 'Large', value: 112 },
+                          { label: 'Extra Large', value: 125 },
+                        ].map((preset) => {
+                          const currentScale = Math.round(appearance.fontScale || 100);
+                          const isSelected = currentScale === preset.value;
+                          return (
+                            <button
+                              key={preset.value}
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() =>
+                                onUpdateAppearance({ ...appearance, fontScale: preset.value })
+                              }
+                              className={`px-3 py-3 rounded-xl border text-left transition-all cursor-pointer ${
+                                isSelected
+                                  ? 'border-[#4285F4] bg-[#4285F4]/12 text-[#1F1F1F] dark:text-[#E3E3E3]'
+                                  : 'border-[#DDE3EA] dark:border-[#333537] bg-white/75 dark:bg-[#131314]/80 text-[#1F1F1F] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
+                              }`}
+                            >
+                              <div className="text-[0.9375rem] font-medium leading-tight">
+                                {preset.label}
+                              </div>
+                              <div className="text-[0.875rem] font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+                                {preset.value}%
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="pt-1 space-y-1.5">
+                        <div className="flex items-center justify-between text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6]">
+                          <label htmlFor="appearance-font-scale">Fine-tune scale</label>
+                          <span className="font-mono tabular-nums">85% – 130%</span>
+                        </div>
+                        <input
+                          id="appearance-font-scale"
+                          type="range"
+                          min={85}
+                          max={130}
+                          step={1}
+                          value={Math.min(130, Math.max(85, Math.round(appearance.fontScale || 100)))}
+                          onChange={(e) =>
+                            onUpdateAppearance({
+                              ...appearance,
+                              fontScale: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-[#1A73E8] cursor-pointer"
+                        />
+                        <div className="flex items-center justify-between text-[0.8125rem] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
+                          <span>85%</span>
+                          <span>100%</span>
+                          <span>130%</span>
+                        </div>
+                      </div>
+                    </div>
+
                     <label className="flex items-center justify-between gap-4 p-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 cursor-pointer">
                       <div>
-                        <div className="text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                        <div className="text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                           Compact Mode
                         </div>
-                        <div className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
+                        <div className="text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
                           Tighter vertical spacing between messages to fit more on screen.
                         </div>
                       </div>
@@ -971,12 +1061,12 @@ export function SettingsModal({
                       <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                         Data &amp; Encrypted Backup
                       </h3>
-                      <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
+                      <p className="text-[0.9375rem] sm:text-[0.96875rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                         Export or import endpoints, folders, memories, personas, and chats. Add an optional password to encrypt your backup with AES-GCM (Web Crypto API).
                       </p>
                     </div>
 
-                    <div className="p-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 flex flex-wrap items-center justify-between gap-3 text-[15px] text-[#5F6368] dark:text-[#9AA0A6] font-mono tabular-nums">
+                    <div className="p-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 flex flex-wrap items-center justify-between gap-3 text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] font-mono tabular-nums">
                       <span>Endpoints: {endpoints.length}</span>
                       <span>Chats: {chats.length}</span>
                       <span>Memories: {memories.length}</span>
@@ -985,7 +1075,7 @@ export function SettingsModal({
                     <div className="space-y-2">
                       <label
                         htmlFor="backup-enc-password"
-                        className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6]"
+                        className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6]"
                       >
                         Optional Export Encryption Password (AES-GCM 256-bit)
                       </label>
@@ -995,7 +1085,7 @@ export function SettingsModal({
                         value={backupPassword}
                         onChange={(e) => setBackupPassword(e.target.value)}
                         placeholder="Leave blank for plain JSON, or enter a password to encrypt"
-                        className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+                        className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
                       />
                     </div>
 
@@ -1003,7 +1093,7 @@ export function SettingsModal({
                       <button
                         type="button"
                         onClick={() => void handleExport()}
-                        className="h-11 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[15px] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
+                        className="h-11 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[0.9375rem] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
                       >
                         {backupPassword.trim() ? (
                           <Lock className="w-4 h-4" />
@@ -1016,7 +1106,7 @@ export function SettingsModal({
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="h-11 px-5 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-2 transition-colors cursor-pointer"
+                        className="h-11 px-5 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-2 transition-colors cursor-pointer"
                       >
                         <Upload className="w-4 h-4" />
                         <span>Import Backup</span>
@@ -1035,7 +1125,7 @@ export function SettingsModal({
                         onSubmit={handleDecryptAndImport}
                         className="p-4 rounded-2xl border border-[#4285F4]/40 bg-[#4285F4]/10 space-y-3"
                       >
-                        <div className="text-[15px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                        <div className="text-[0.9375rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                           Enter password to decrypt imported backup
                         </div>
                         <div className="flex flex-col sm:flex-row gap-2.5">
@@ -1045,11 +1135,11 @@ export function SettingsModal({
                             onChange={(e) => setDecryptPassword(e.target.value)}
                             placeholder="Backup decryption password"
                             autoFocus
-                            className="flex-1 h-11 px-3.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3]"
+                            className="flex-1 h-11 px-3.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3]"
                           />
                           <button
                             type="submit"
-                            className="h-11 px-4 rounded-xl bg-[#1A73E8] text-white text-[15px] font-medium cursor-pointer whitespace-nowrap"
+                            className="h-11 px-4 rounded-xl bg-[#1A73E8] text-white text-[0.9375rem] font-medium cursor-pointer whitespace-nowrap"
                           >
                             Decrypt &amp; Import
                           </button>
@@ -1060,10 +1150,10 @@ export function SettingsModal({
                     {/* Clear History with inline confirmation */}
                     <div className="pt-5 border-t border-[#DDE3EA] dark:border-[#333537] space-y-3">
                       <div>
-                        <div className="text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                        <div className="text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                           Clear Chat History
                         </div>
-                        <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
+                        <p className="text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
                           Removes all saved conversations while keeping your custom endpoints and memories intact.
                         </p>
                       </div>
@@ -1077,14 +1167,14 @@ export function SettingsModal({
                               setConfirmClear(false);
                               onToast('success', 'Cleared all chat history.');
                             }}
-                            className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[15px] font-medium cursor-pointer"
+                            className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[0.9375rem] font-medium cursor-pointer"
                           >
                             Confirm Clear ({chats.length} chats)
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmClear(false)}
-                            className="h-10 px-4 rounded-xl bg-[#F0F4F9] dark:bg-[#282A2C] text-[15px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer"
+                            className="h-10 px-4 rounded-xl bg-[#F0F4F9] dark:bg-[#282A2C] text-[0.9375rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -1094,7 +1184,7 @@ export function SettingsModal({
                           type="button"
                           onClick={() => setConfirmClear(true)}
                           disabled={chats.length === 0}
-                          className="h-11 px-5 rounded-xl border border-rose-500/35 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-[15px] font-medium inline-flex items-center gap-2 disabled:opacity-40 transition-colors cursor-pointer"
+                          className="h-11 px-5 rounded-xl border border-rose-500/35 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-[0.9375rem] font-medium inline-flex items-center gap-2 disabled:opacity-40 transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                           <span>Clear History</span>

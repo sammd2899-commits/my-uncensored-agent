@@ -89,7 +89,7 @@ function CodeBlock({ language, code, onPreviewArtifact }: CodeBlockProps) {
           </button>
         </div>
       </div>
-      <div className="overflow-x-auto p-4 text-[13.5px] leading-relaxed font-mono">
+      <div className="overflow-x-auto p-4 text-[0.84375rem] leading-relaxed font-mono">
         {highlightedHtml ? (
           <pre className="m-0">
             <code
@@ -114,7 +114,7 @@ interface MarkdownRendererProps {
 
 export function MarkdownRenderer({ content, onPreviewArtifact }: MarkdownRendererProps) {
   return (
-    <div className="markdown-body text-[15.5px] sm:text-[16px] leading-7 text-[#1F1F1F] dark:text-[#E3E3E3] break-words">
+    <div className="markdown-body text-[0.96875rem] sm:text-[1rem] leading-7 text-[#1F1F1F] dark:text-[#E3E3E3] break-words">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{

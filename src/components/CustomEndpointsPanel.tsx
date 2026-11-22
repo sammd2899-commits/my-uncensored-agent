@@ -311,14 +311,14 @@ export function CustomEndpointsPanel({
           <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
             Custom Endpoints
           </h3>
-          <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
+          <p className="text-[0.9375rem] sm:text-[0.96875rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
             Connect self-hosted Kaggle llama.cpp servers via Ngrok, LM Studio, vLLM, or any OpenAI-compatible API.
           </p>
         </div>
         <button
           type="button"
           onClick={handleAddNew}
-          className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[15px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[0.9375rem] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Add Endpoint</span>
@@ -328,7 +328,7 @@ export function CustomEndpointsPanel({
       {/* Saved Endpoints List with 1-tap Edit URL */}
       {endpoints.length > 0 && (
         <div className="space-y-2">
-          <div className="text-[15px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+          <div className="text-[0.9375rem] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
             Saved Endpoints ({endpoints.length})
           </div>
           <div className="divide-y divide-[#DDE3EA] dark:divide-[#333537] rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/50 dark:bg-[#1E1F20]/70 overflow-hidden">
@@ -353,24 +353,24 @@ export function CustomEndpointsPanel({
                         className={`w-2 h-2 rounded-full shrink-0 ${statusColor(ep.status)}`}
                         aria-hidden="true"
                       />
-                      <span className="text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
+                      <span className="text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
                         {ep.name}
                       </span>
-                      <span className="text-[13px] text-[#5F6368] dark:text-[#9AA0A6] shrink-0">
+                      <span className="text-[0.8125rem] text-[#5F6368] dark:text-[#9AA0A6] shrink-0">
                         · {statusText(ep.status)}
                       </span>
                       {isActive && (
-                        <span className="text-[13px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] shrink-0">
+                        <span className="text-[0.8125rem] font-medium text-[#1A73E8] dark:text-[#8AB4F8] shrink-0">
                           · Active
                         </span>
                       )}
                       {ep.isFallback && (
-                        <span className="text-[13px] font-medium text-amber-600 dark:text-amber-300 shrink-0">
+                        <span className="text-[0.8125rem] font-medium text-amber-600 dark:text-amber-300 shrink-0">
                           · Fallback
                         </span>
                       )}
                     </div>
-                    <div className="text-[14px] font-mono text-[#5F6368] dark:text-[#9AA0A6] truncate mt-0.5 pl-4">
+                    <div className="text-[0.875rem] font-mono text-[#5F6368] dark:text-[#9AA0A6] truncate mt-0.5 pl-4">
                       {ep.url}
                     </div>
                   </button>
@@ -380,7 +380,7 @@ export function CustomEndpointsPanel({
                       type="button"
                       onClick={() => handleSelectForEdit(ep, true)}
                       aria-label={`Edit URL for ${ep.name}`}
-                      className="h-9 px-3 rounded-lg bg-white dark:bg-[#131314] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[14px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                      className="h-9 px-3 rounded-lg bg-white dark:bg-[#131314] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[0.875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
                     >
                       <Link2 className="w-4 h-4 text-[#4285F4]" />
                       <span>Edit URL</span>
@@ -393,7 +393,7 @@ export function CustomEndpointsPanel({
                           onSelectEndpoint(ep.id);
                           onToast('info', `Switched active endpoint to ${ep.name}`);
                         }}
-                        className="h-9 px-3 rounded-lg text-[14px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] transition-colors cursor-pointer"
+                        className="h-9 px-3 rounded-lg text-[0.875rem] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] transition-colors cursor-pointer"
                       >
                         Use
                       </button>
@@ -423,11 +423,11 @@ export function CustomEndpointsPanel({
         className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 p-4 sm:p-5 space-y-4"
       >
         <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#DDE3EA] dark:border-[#333537]/80">
-          <h4 className="text-base sm:text-[17px] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <h4 className="text-base sm:text-[1.0625rem] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
             {form.id ? `Edit Endpoint: ${form.name || 'Untitled'}` : 'New Custom Endpoint'}
           </h4>
           {form.id && (
-            <span className="text-[13px] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
+            <span className="text-[0.8125rem] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
               {form.providerId}
             </span>
           )}
@@ -438,7 +438,7 @@ export function CustomEndpointsPanel({
           <div>
             <label
               htmlFor="ep-name"
-              className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+              className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
             >
               Name
             </label>
@@ -448,14 +448,14 @@ export function CustomEndpointsPanel({
               value={form.name}
               onChange={(e) => handleNameChange(e.target.value)}
               placeholder="Kaggle Qwen 27B"
-              className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
+              className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
             />
           </div>
 
           <div>
             <label
               htmlFor="ep-provider-id"
-              className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+              className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
             >
               Provider ID
             </label>
@@ -477,7 +477,7 @@ export function CustomEndpointsPanel({
                 }))
               }
               placeholder="kaggle-qwen-27b"
-              className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
+              className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
             />
           </div>
         </div>
@@ -486,7 +486,7 @@ export function CustomEndpointsPanel({
         <div>
           <label
             htmlFor="ep-url"
-            className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+            className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
           >
             Endpoint URL
           </label>
@@ -511,13 +511,13 @@ export function CustomEndpointsPanel({
                 }))
               }
               placeholder="https://xxxx.ngrok-free.app/v1"
-              className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
+              className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
             />
             <button
               type="button"
               onClick={handlePasteUrl}
               aria-label="Paste Endpoint URL"
-              className="h-11 px-3.5 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              className="h-11 px-3.5 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
               <ClipboardPaste className="w-4 h-4" />
               <span>Paste</span>
@@ -527,7 +527,7 @@ export function CustomEndpointsPanel({
 
         {/* Row 3: API Mode Segmented Pill Selector */}
         <div>
-          <span className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5">
+          <span className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5">
             API Mode
           </span>
           <div
@@ -544,7 +544,7 @@ export function CustomEndpointsPanel({
                   role="radio"
                   aria-checked={active}
                   onClick={() => setForm((prev) => ({ ...prev, apiMode: mode.value }))}
-                  className={`h-10 px-2.5 rounded-lg text-[14px] sm:text-[15px] font-medium transition-all whitespace-nowrap truncate cursor-pointer ${
+                  className={`h-10 px-2.5 rounded-lg text-[0.875rem] sm:text-[0.9375rem] font-medium transition-all whitespace-nowrap truncate cursor-pointer ${
                     active
                       ? 'bg-white dark:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3] shadow-sm border border-[#DDE3EA] dark:border-[#444746]'
                       : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
@@ -562,7 +562,7 @@ export function CustomEndpointsPanel({
           <div className="sm:col-span-2">
             <label
               htmlFor="ep-default-model"
-              className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+              className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
             >
               Default Model
             </label>
@@ -573,7 +573,7 @@ export function CustomEndpointsPanel({
                 value={form.defaultModel}
                 onChange={(e) => setForm((prev) => ({ ...prev, defaultModel: e.target.value }))}
                 placeholder="huihui-qwen3.8-27b"
-                className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
+                className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
               />
               {availableModels.length > 0 && (
                 <select
@@ -584,7 +584,7 @@ export function CustomEndpointsPanel({
                       setForm((prev) => ({ ...prev, defaultModel: e.target.value }));
                     }
                   }}
-                  className="h-11 max-w-[160px] px-3 rounded-xl bg-white dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[14px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4] cursor-pointer"
+                  className="h-11 max-w-[160px] px-3 rounded-xl bg-white dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[0.875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4] cursor-pointer"
                 >
                   <option value="">Models ({availableModels.length})</option>
                   {availableModels.map((m) => (
@@ -600,7 +600,7 @@ export function CustomEndpointsPanel({
           <div>
             <label
               htmlFor="ep-context"
-              className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+              className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
             >
               Context
             </label>
@@ -610,7 +610,7 @@ export function CustomEndpointsPanel({
               value={form.contextLength}
               onChange={(e) => setForm((prev) => ({ ...prev, contextLength: e.target.value }))}
               placeholder="Auto or 32768"
-              className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
+              className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
             />
           </div>
         </div>
@@ -619,7 +619,7 @@ export function CustomEndpointsPanel({
         <div>
           <label
             htmlFor="ep-api-key"
-            className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+            className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
           >
             API Key
           </label>
@@ -631,7 +631,7 @@ export function CustomEndpointsPanel({
               onChange={(e) => setForm((prev) => ({ ...prev, apiKey: e.target.value }))}
               placeholder="Optional (e.g., lm-studio)"
               autoComplete="off"
-              className="w-full h-11 pl-3.5 pr-11 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
+              className="w-full h-11 pl-3.5 pr-11 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
             />
             <button
               type="button"
@@ -646,7 +646,7 @@ export function CustomEndpointsPanel({
 
         {/* Row 6: Checkboxes */}
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 pt-1">
-          <label className="inline-flex items-center gap-2.5 text-[15px] sm:text-[15.5px] text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
+          <label className="inline-flex items-center gap-2.5 text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
             <input
               type="checkbox"
               checked={form.useForNewChats}
@@ -656,7 +656,7 @@ export function CustomEndpointsPanel({
             <span>Use for new chats</span>
           </label>
 
-          <label className="inline-flex items-center gap-2.5 text-[15px] sm:text-[15.5px] text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
+          <label className="inline-flex items-center gap-2.5 text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
             <input
               type="checkbox"
               checked={form.discoverModels}
@@ -666,7 +666,7 @@ export function CustomEndpointsPanel({
             <span>Discover models</span>
           </label>
 
-          <label className="inline-flex items-center gap-2.5 text-[15px] sm:text-[15.5px] text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
+          <label className="inline-flex items-center gap-2.5 text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
             <input
               type="checkbox"
               checked={form.isFallback}
@@ -681,7 +681,7 @@ export function CustomEndpointsPanel({
         {formError && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 px-4 py-3 rounded-xl bg-rose-500/12 border border-rose-500/25 text-[15px] text-rose-700 dark:text-rose-300"
+            className="flex items-start gap-2.5 px-4 py-3 rounded-xl bg-rose-500/12 border border-rose-500/25 text-[0.9375rem] text-rose-700 dark:text-rose-300"
           >
             <AlertCircle className="w-4.5 h-4.5 shrink-0 mt-0.5" />
             <span>{formError}</span>
@@ -691,7 +691,7 @@ export function CustomEndpointsPanel({
         {testBanner && (
           <div
             role="status"
-            className={`flex items-start gap-2.5 px-4 py-3 rounded-xl text-[15px] border ${
+            className={`flex items-start gap-2.5 px-4 py-3 rounded-xl text-[0.9375rem] border ${
               testBanner.ok
                 ? 'bg-emerald-500/12 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
                 : 'bg-rose-500/12 border-rose-500/25 text-rose-700 dark:text-rose-300'
@@ -714,7 +714,7 @@ export function CustomEndpointsPanel({
           <button
             type="button"
             onClick={() => setIsGuideOpen(true)}
-            className="h-11 px-4 rounded-xl bg-transparent hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            className="h-11 px-4 rounded-xl bg-transparent hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
           >
             <BookOpen className="w-4 h-4 text-[#4285F4]" />
             <span>Setup Guide</span>
@@ -724,7 +724,7 @@ export function CustomEndpointsPanel({
             type="button"
             onClick={handleTest}
             disabled={testing}
-            className="h-11 px-4 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors cursor-pointer"
+            className="h-11 px-4 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50 transition-colors cursor-pointer"
           >
             {testing ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -736,7 +736,7 @@ export function CustomEndpointsPanel({
 
           <button
             type="submit"
-            className="h-11 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[15px] font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            className="h-11 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[0.9375rem] font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
           >
             <Save className="w-4 h-4" />
             <span>Save</span>
@@ -773,12 +773,12 @@ export function CustomEndpointsPanel({
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                  <span className="text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                     Kaggle Session Timer
                   </span>
                   {kaggleTimerEnabled && (
                     <span
-                      className={`text-[14px] font-mono tabular-nums font-medium ${
+                      className={`text-[0.875rem] font-mono tabular-nums font-medium ${
                         isWarning
                           ? 'text-amber-600 dark:text-amber-300'
                           : 'text-[#5F6368] dark:text-[#9AA0A6]'
@@ -788,7 +788,7 @@ export function CustomEndpointsPanel({
                     </span>
                   )}
                 </div>
-                <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
+                <p className="text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
                   {isWarning
                     ? 'Over 30 minutes elapsed — run your Kaggle keep-alive cell or update your Ngrok URL above.'
                     : 'Tracks your 40-minute Kaggle GPU notebook idle window from the last successful response.'}
@@ -801,13 +801,13 @@ export function CustomEndpointsPanel({
                 <button
                   type="button"
                   onClick={onResetKaggleTimer}
-                  className="h-9 px-3 rounded-lg bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[14px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-9 px-3 rounded-lg bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[0.875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reset</span>
                 </button>
               )}
-              <label className="inline-flex items-center gap-2 text-[15px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-[0.9375rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={kaggleTimerEnabled}

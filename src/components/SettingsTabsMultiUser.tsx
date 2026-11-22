@@ -216,7 +216,7 @@ export function MarketplacePanel({
             <Store className="w-5 h-5 text-[#4285F4]" />
             <span>Persona Marketplace</span>
           </h3>
-          <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
+          <p className="text-[0.9375rem] sm:text-[0.96875rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
             Import ready-made community personas in 1 click or publish up to {MARKETPLACE_LIMITS.MAX_PER_USER} of your own.
           </p>
         </div>
@@ -227,7 +227,7 @@ export function MarketplacePanel({
             setShowPublish((prev) => !prev);
             setPubError(null);
           }}
-          className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[15px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[0.9375rem] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>{showPublish ? 'Close Form' : 'Publish Persona'}</span>
@@ -241,17 +241,17 @@ export function MarketplacePanel({
           className="p-4 sm:p-5 rounded-2xl border border-[#4285F4]/40 bg-[#F0F4F9]/60 dark:bg-[#1E1F20]/80 space-y-4"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[15.5px] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+            <span className="text-[0.96875rem] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
               Publish to Community Library
             </span>
-            <span className="text-[13px] font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6]">
+            <span className="text-[0.8125rem] font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6]">
               {userPublishedCount}/{MARKETPLACE_LIMITS.MAX_PER_USER} published
             </span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
-              <div className="flex items-center justify-between text-[14px] text-[#5F6368] dark:text-[#9AA0A6] mb-1.5">
+              <div className="flex items-center justify-between text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6] mb-1.5">
                 <label htmlFor="mp-name" className="font-medium">
                   Name
                 </label>
@@ -266,14 +266,14 @@ export function MarketplacePanel({
                 value={pubName}
                 onChange={(e) => setPubName(e.target.value)}
                 placeholder="e.g. TypeScript Mentor"
-                className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+                className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
               />
             </div>
 
             <div>
               <label
                 htmlFor="mp-category"
-                className="block text-[14px] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+                className="block text-[0.875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
               >
                 Category
               </label>
@@ -283,7 +283,7 @@ export function MarketplacePanel({
                 onChange={(e) =>
                   setPubCategory(e.target.value as MarketplacePersona['category'])
                 }
-                className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+                className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
               >
                 {MARKETPLACE_CATEGORIES.filter((c) => c !== 'All').map((cat) => (
                   <option key={cat} value={cat}>
@@ -296,7 +296,7 @@ export function MarketplacePanel({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div className="sm:col-span-2">
-              <div className="flex items-center justify-between text-[14px] text-[#5F6368] dark:text-[#9AA0A6] mb-1.5">
+              <div className="flex items-center justify-between text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6] mb-1.5">
                 <label htmlFor="mp-desc" className="font-medium">
                   Short Description
                 </label>
@@ -311,14 +311,14 @@ export function MarketplacePanel({
                 value={pubDesc}
                 onChange={(e) => setPubDesc(e.target.value)}
                 placeholder="One-line summary of what this persona excels at"
-                className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+                className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
               />
             </div>
 
             <div>
               <label
                 htmlFor="mp-author"
-                className="block text-[14px] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+                className="block text-[0.875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
               >
                 Author Display Name
               </label>
@@ -329,13 +329,13 @@ export function MarketplacePanel({
                 value={pubAuthor}
                 onChange={(e) => setPubAuthor(e.target.value)}
                 placeholder="Your handle"
-                className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+                className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
               />
             </div>
           </div>
 
           <div>
-            <div className="flex items-center justify-between text-[14px] text-[#5F6368] dark:text-[#9AA0A6] mb-1.5">
+            <div className="flex items-center justify-between text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6] mb-1.5">
               <label htmlFor="mp-prompt" className="font-medium">
                 System Prompt
               </label>
@@ -350,14 +350,14 @@ export function MarketplacePanel({
               value={pubPrompt}
               onChange={(e) => setPubPrompt(e.target.value)}
               placeholder="Write clear instructions for how this persona responds..."
-              className="w-full p-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+              className="w-full p-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
             />
           </div>
 
           {pubError && (
             <div
               role="alert"
-              className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-rose-500/12 border border-rose-500/30 text-[15px] text-rose-600 dark:text-rose-300"
+              className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-rose-500/12 border border-rose-500/30 text-[0.9375rem] text-rose-600 dark:text-rose-300"
             >
               <AlertCircle className="w-4.5 h-4.5 shrink-0 mt-0.5" />
               <span>{pubError}</span>
@@ -368,14 +368,14 @@ export function MarketplacePanel({
             <button
               type="button"
               onClick={() => setShowPublish(false)}
-              className="h-10 px-4 rounded-xl text-[15px] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] cursor-pointer"
+              className="h-10 px-4 rounded-xl text-[0.9375rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={publishing || userPublishedCount >= MARKETPLACE_LIMITS.MAX_PER_USER}
-              className="h-10 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] disabled:opacity-50 text-white text-[15px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-10 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] disabled:opacity-50 text-white text-[0.9375rem] font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
               {publishing && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>Publish</span>
@@ -400,7 +400,7 @@ export function MarketplacePanel({
             }}
             placeholder="Search personas by name or description..."
             aria-label="Search marketplace personas"
-            className="w-full h-11 pl-10 pr-3.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+            className="w-full h-11 pl-10 pr-3.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
           />
         </div>
 
@@ -415,7 +415,7 @@ export function MarketplacePanel({
                   setCategory(cat);
                   setPage(1);
                 }}
-                className={`h-9 px-3.5 rounded-lg text-[14px] sm:text-[15px] font-medium transition-colors cursor-pointer ${
+                className={`h-9 px-3.5 rounded-lg text-[0.875rem] sm:text-[0.9375rem] font-medium transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#D3E3FD] dark:bg-[#282A2C] text-[#041E49] dark:text-[#E3E3E3]'
                     : 'text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]/60'
@@ -430,12 +430,12 @@ export function MarketplacePanel({
 
       {/* Paginated Marketplace Cards */}
       {loading ? (
-        <div className="py-10 flex items-center justify-center gap-2 text-[15px] text-[#5F6368] dark:text-[#9AA0A6]">
+        <div className="py-10 flex items-center justify-center gap-2 text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6]">
           <Loader2 className="w-4 h-4 animate-spin" />
           <span>Loading marketplace...</span>
         </div>
       ) : items.length === 0 ? (
-        <p className="py-8 text-center text-[15px] text-[#5F6368] dark:text-[#9AA0A6]">
+        <p className="py-8 text-center text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6]">
           No personas matched your filter. Try another category or publish the first one!
         </p>
       ) : (
@@ -451,15 +451,15 @@ export function MarketplacePanel({
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="text-[15.5px] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                    <span className="text-[0.96875rem] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                       {item.name}
                     </span>
-                    <span className="text-[13px] text-[#5F6368] dark:text-[#9AA0A6]">
+                    <span className="text-[0.8125rem] text-[#5F6368] dark:text-[#9AA0A6]">
                       · {item.category} · by {item.authorName} ·{' '}
                       <span className="font-mono tabular-nums">{item.importsCount}</span> imports
                     </span>
                   </div>
-                  <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] leading-relaxed">
+                  <p className="text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] leading-relaxed">
                     {item.shortDescription}
                   </p>
                 </div>
@@ -468,7 +468,7 @@ export function MarketplacePanel({
                   <button
                     type="button"
                     onClick={() => handleImport(item)}
-                    className={`h-9 px-3.5 rounded-lg text-[14px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                    className={`h-9 px-3.5 rounded-lg text-[0.875rem] font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                       alreadyImported
                         ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-600 dark:text-emerald-400'
                         : 'bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[#1F1F1F] dark:text-[#E3E3E3]'
@@ -506,7 +506,7 @@ export function MarketplacePanel({
 
       {/* Pagination Bar */}
       {totalPages > 1 && (
-        <div className="flex items-center justify-between pt-3 border-t border-[#DDE3EA] dark:border-[#333537] text-[14px] text-[#5F6368] dark:text-[#9AA0A6]">
+        <div className="flex items-center justify-between pt-3 border-t border-[#DDE3EA] dark:border-[#333537] text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6]">
           <span className="font-mono tabular-nums">
             Page {page} of {totalPages} ({totalCount} total)
           </span>
@@ -556,7 +556,7 @@ export function UsageSpeedPanel({ stats }: UsageSpeedPanelProps) {
           <Gauge className="w-5 h-5 text-[#4285F4]" />
           <span>Usage &amp; Speed</span>
         </h3>
-        <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
+        <p className="text-[0.9375rem] sm:text-[0.96875rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
           Lightweight aggregated counters measured locally during streaming and synced as a single compact row.
         </p>
       </div>
@@ -564,7 +564,7 @@ export function UsageSpeedPanel({ stats }: UsageSpeedPanelProps) {
       {/* Primary KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         <div className="p-4 sm:p-5 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 space-y-1.5">
-          <div className="text-[14px] sm:text-[15px] text-[#5F6368] dark:text-[#9AA0A6] inline-flex items-center gap-1.5">
+          <div className="text-[0.875rem] sm:text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] inline-flex items-center gap-1.5">
             <MessageSquare className="w-4 h-4 text-[#4285F4]" />
             <span>Messages Sent</span>
           </div>
@@ -574,7 +574,7 @@ export function UsageSpeedPanel({ stats }: UsageSpeedPanelProps) {
         </div>
 
         <div className="p-4 sm:p-5 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 space-y-1.5">
-          <div className="text-[14px] sm:text-[15px] text-[#5F6368] dark:text-[#9AA0A6] inline-flex items-center gap-1.5">
+          <div className="text-[0.875rem] sm:text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] inline-flex items-center gap-1.5">
             <Activity className="w-4 h-4 text-[#9B72CB]" />
             <span>Estimated Tokens</span>
           </div>
@@ -584,14 +584,14 @@ export function UsageSpeedPanel({ stats }: UsageSpeedPanelProps) {
         </div>
 
         <div className="p-4 sm:p-5 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 space-y-1.5">
-          <div className="text-[14px] sm:text-[15px] text-[#5F6368] dark:text-[#9AA0A6] inline-flex items-center gap-1.5">
+          <div className="text-[0.875rem] sm:text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] inline-flex items-center gap-1.5">
             <Zap className="w-4 h-4 text-emerald-400" />
             <span>Avg Streaming Speed</span>
           </div>
           <div className="text-2xl sm:text-3xl font-semibold font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3]">
             {avgTokensPerSecond > 0 ? `${avgTokensPerSecond.toFixed(1)}` : '—'}
             {avgTokensPerSecond > 0 && (
-              <span className="text-[14px] font-normal text-[#5F6368] dark:text-[#9AA0A6] ml-1">
+              <span className="text-[0.875rem] font-normal text-[#5F6368] dark:text-[#9AA0A6] ml-1">
                 tok/s
               </span>
             )}
@@ -602,20 +602,20 @@ export function UsageSpeedPanel({ stats }: UsageSpeedPanelProps) {
       {/* Top Used Model & Persona */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div className="p-4 sm:p-5 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 space-y-1.5">
-          <div className="text-[14px] sm:text-[15px] text-[#5F6368] dark:text-[#9AA0A6]">
+          <div className="text-[0.875rem] sm:text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6]">
             Top Used Model
           </div>
-          <div className="text-[15.5px] font-mono font-medium text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
+          <div className="text-[0.96875rem] font-mono font-medium text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
             {topModel}
           </div>
         </div>
 
         <div className="p-4 sm:p-5 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 space-y-1.5">
-          <div className="text-[14px] sm:text-[15px] text-[#5F6368] dark:text-[#9AA0A6] inline-flex items-center gap-1.5">
+          <div className="text-[0.875rem] sm:text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] inline-flex items-center gap-1.5">
             <Sparkles className="w-4 h-4 text-[#4285F4]" />
             <span>Top Used Persona</span>
           </div>
-          <div className="text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
+          <div className="text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
             {topPersona}
           </div>
         </div>
@@ -677,7 +677,7 @@ export function FeedbackPanel({ supabaseConfig, authUser, onToast }: FeedbackPan
         <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
           Send Feedback
         </h3>
-        <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
+        <p className="text-[0.9375rem] sm:text-[0.96875rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
           Report a bug, suggest a feature, or share general notes directly with the maintainer.
         </p>
       </div>
@@ -687,7 +687,7 @@ export function FeedbackPanel({ supabaseConfig, authUser, onToast }: FeedbackPan
         className="p-4 sm:p-5 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 space-y-4"
       >
         <div className="space-y-2">
-          <span className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+          <span className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
             Category
           </span>
           <div className="grid grid-cols-3 gap-2">
@@ -698,7 +698,7 @@ export function FeedbackPanel({ supabaseConfig, authUser, onToast }: FeedbackPan
                   key={cat}
                   type="button"
                   onClick={() => setCategory(cat)}
-                  className={`h-10 px-2.5 rounded-xl text-[14px] sm:text-[15px] font-medium border transition-colors cursor-pointer ${
+                  className={`h-10 px-2.5 rounded-xl text-[0.875rem] sm:text-[0.9375rem] font-medium border transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#D3E3FD] dark:bg-[#282A2C] border-[#4285F4]/60 text-[#041E49] dark:text-[#E3E3E3]'
                       : 'bg-white dark:bg-[#131314] border-[#DDE3EA] dark:border-[#333537] text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
@@ -712,11 +712,11 @@ export function FeedbackPanel({ supabaseConfig, authUser, onToast }: FeedbackPan
         </div>
 
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6]">
+          <div className="flex items-center justify-between text-[0.9375rem] sm:text-[0.96875rem] text-[#5F6368] dark:text-[#9AA0A6]">
             <label htmlFor="feedback-message" className="font-medium">
               Message
             </label>
-            <span className="font-mono text-[14px] tabular-nums">
+            <span className="font-mono text-[0.875rem] tabular-nums">
               {message.length}/{FEEDBACK_MAX_CHARS}
             </span>
           </div>
@@ -727,14 +727,14 @@ export function FeedbackPanel({ supabaseConfig, authUser, onToast }: FeedbackPan
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             placeholder="Describe what happened or what you'd love to see next..."
-            className="w-full p-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+            className="w-full p-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
           />
         </div>
 
         {error && (
           <div
             role="alert"
-            className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-rose-500/12 border border-rose-500/30 text-[15px] text-rose-600 dark:text-rose-300"
+            className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-rose-500/12 border border-rose-500/30 text-[0.9375rem] text-rose-600 dark:text-rose-300"
           >
             <AlertCircle className="w-4.5 h-4.5 shrink-0 mt-0.5" />
             <span>{error}</span>
@@ -744,7 +744,7 @@ export function FeedbackPanel({ supabaseConfig, authUser, onToast }: FeedbackPan
         {submitted && (
           <div
             role="status"
-            className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-[15px] text-emerald-600 dark:text-emerald-300"
+            className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-[0.9375rem] text-emerald-600 dark:text-emerald-300"
           >
             <CheckCircle2 className="w-4.5 h-4.5 shrink-0 mt-0.5" />
             <span>Thanks! Your feedback was recorded.</span>
@@ -755,7 +755,7 @@ export function FeedbackPanel({ supabaseConfig, authUser, onToast }: FeedbackPan
           <button
             type="submit"
             disabled={submitting || !message.trim()}
-            className="h-11 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] disabled:opacity-50 text-white text-[15px] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
+            className="h-11 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] disabled:opacity-50 text-white text-[0.9375rem] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
           >
             {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
             <span>Submit Feedback</span>

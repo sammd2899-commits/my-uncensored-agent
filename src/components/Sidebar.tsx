@@ -151,7 +151,7 @@ export function Sidebar({
               }}
               autoFocus
               aria-label="Rename chat title"
-              className="flex-1 min-w-0 bg-transparent px-2 py-1 text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none"
+              className="flex-1 min-w-0 bg-transparent px-2 py-1 text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none"
             />
             <button
               type="button"
@@ -185,7 +185,7 @@ export function Sidebar({
                   onSelectChat(chat.id);
                   if (isMobile) onCloseMobile();
                 }}
-                className="flex-1 min-w-0 flex items-center gap-2.5 pl-3.5 pr-1 py-2.5 text-left text-[15px] sm:text-[15.5px] leading-snug cursor-pointer"
+                className="flex-1 min-w-0 flex items-center gap-2.5 pl-3.5 pr-1 py-2.5 text-left text-[0.9375rem] sm:text-[0.96875rem] leading-snug cursor-pointer"
               >
                 {chat.pinned ? (
                   <Pin className="w-3.5 h-3.5 shrink-0 text-[#4285F4] fill-current" />
@@ -267,7 +267,7 @@ export function Sidebar({
                     onMoveChatToFolder(chat.id, null);
                     setMovingChatId(null);
                   }}
-                  className={`px-2 py-0.5 rounded-md text-[11px] cursor-pointer ${
+                  className={`px-2 py-0.5 rounded-md text-[0.6875rem] cursor-pointer ${
                     !chat.folderId
                       ? 'bg-[#1A73E8] text-white'
                       : 'bg-[#F0F4F9] dark:bg-[#282A2C] text-[#5F6368] dark:text-[#9AA0A6]'
@@ -283,7 +283,7 @@ export function Sidebar({
                       onMoveChatToFolder(chat.id, f.id);
                       setMovingChatId(null);
                     }}
-                    className={`px-2 py-0.5 rounded-md text-[11px] cursor-pointer ${
+                    className={`px-2 py-0.5 rounded-md text-[0.6875rem] cursor-pointer ${
                       chat.folderId === f.id
                         ? 'bg-[#1A73E8] text-white'
                         : 'bg-[#F0F4F9] dark:bg-[#282A2C] text-[#5F6368] dark:text-[#9AA0A6]'
@@ -300,7 +300,7 @@ export function Sidebar({
                 <button
                   type="button"
                   onClick={() => onCopyShareLink(chat)}
-                  className="flex-1 h-7 px-2 rounded-lg bg-[#F0F4F9] dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] text-[11px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="flex-1 h-7 px-2 rounded-lg bg-[#F0F4F9] dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] text-[0.6875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Copy className="w-3 h-3 text-[#4285F4]" />
                   <span>Copy Link</span>
@@ -311,7 +311,7 @@ export function Sidebar({
                     onToggleShareChat(chat.id);
                     setSharingChatId(null);
                   }}
-                  className="h-7 px-2 rounded-lg border border-rose-500/30 text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="h-7 px-2 rounded-lg border border-rose-500/30 text-[0.6875rem] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Link2Off className="w-3 h-3" />
                   <span>Stop Sharing</span>
@@ -350,7 +350,7 @@ export function Sidebar({
           }}
           aria-label="New Chat"
           title="New Chat"
-          className={`inline-flex items-center justify-center gap-2.5 min-h-[44px] rounded-full bg-[#E9EEF6] dark:bg-[#282A2C] hover:bg-[#DDE3EA] dark:hover:bg-[#333537] text-[#1F1F1F] dark:text-[#E3E3E3] text-[15px] sm:text-[15.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+          className={`inline-flex items-center justify-center gap-2.5 min-h-[44px] rounded-full bg-[#E9EEF6] dark:bg-[#282A2C] hover:bg-[#DDE3EA] dark:hover:bg-[#333537] text-[#1F1F1F] dark:text-[#E3E3E3] text-[0.9375rem] sm:text-[0.96875rem] font-medium transition-colors cursor-pointer whitespace-nowrap ${
             isCollapsed ? 'w-11 px-0' : 'px-4 py-2.5 self-start'
           }`}
         >
@@ -370,7 +370,7 @@ export function Sidebar({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search chats..."
               aria-label="Search chats"
-              className="w-full h-11 pl-10 pr-3 rounded-xl bg-white/80 dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368] dark:placeholder:text-[#9AA0A6] focus:outline-none focus:border-[#4285F4]"
+              className="w-full h-11 pl-10 pr-3 rounded-xl bg-white/80 dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368] dark:placeholder:text-[#9AA0A6] focus:outline-none focus:border-[#4285F4]"
             />
           </div>
         )}
@@ -383,7 +383,7 @@ export function Sidebar({
             {/* Pinned Section */}
             {pinnedChats.length > 0 && (
               <div>
-                <div className="px-3 py-1.5 text-[13px] font-medium text-[#5F6368] dark:text-[#9AA0A6] flex items-center gap-1.5">
+                <div className="px-3 py-1.5 text-[0.8125rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] flex items-center gap-1.5">
                   <Pin className="w-3.5 h-3.5 text-[#4285F4]" />
                   <span>Pinned</span>
                 </div>
@@ -395,7 +395,7 @@ export function Sidebar({
 
             {/* Project Folders Section */}
             <div>
-              <div className="px-3 py-1.5 flex items-center justify-between text-[13px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+              <div className="px-3 py-1.5 flex items-center justify-between text-[0.8125rem] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
                 <span>Folders</span>
                 <button
                   type="button"
@@ -435,7 +435,7 @@ export function Sidebar({
 
                   return (
                     <div key={folder.id}>
-                      <div className="group flex items-center justify-between px-2.5 py-2.5 rounded-xl hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] text-[15px] sm:text-[15.5px]">
+                      <div className="group flex items-center justify-between px-2.5 py-2.5 rounded-xl hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] text-[0.9375rem] sm:text-[0.96875rem]">
                         <button
                           type="button"
                           onClick={() =>
@@ -497,11 +497,11 @@ export function Sidebar({
 
             {/* Recent / Unfiled Chats */}
             <div>
-              <div className="px-3 py-1.5 text-[13px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+              <div className="px-3 py-1.5 text-[0.8125rem] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
                 Recent
               </div>
               {unpinnedChats.filter((c) => !c.folderId).length === 0 ? (
-                <p className="px-3 py-2 text-[14px] text-[#5F6368] dark:text-[#9AA0A6]">
+                <p className="px-3 py-2 text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6]">
                   {normalizedQuery
                     ? filteredChats.length === 0
                       ? 'No matching chats.'
@@ -557,7 +557,7 @@ export function Sidebar({
             </div>
             {!isCollapsed && (
               <span
-                className="flex-1 min-w-0 text-[15px] sm:text-[15.5px] text-[#1F1F1F] dark:text-[#E3E3E3] truncate"
+                className="flex-1 min-w-0 text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] truncate"
                 title={authUser.email}
               >
                 {authUser.email}
@@ -586,7 +586,7 @@ export function Sidebar({
           }}
           aria-label="Open Settings"
           title="Settings"
-          className={`w-full flex items-center gap-3 py-2.5 min-h-[44px] rounded-full hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] transition-colors cursor-pointer ${
+          className={`w-full flex items-center gap-3 py-2.5 min-h-[44px] rounded-full hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] transition-colors cursor-pointer ${
             isCollapsed ? 'justify-center px-0 w-11' : 'px-3.5'
           }`}
         >

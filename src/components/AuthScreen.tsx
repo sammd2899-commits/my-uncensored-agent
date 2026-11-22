@@ -309,7 +309,7 @@ export function AuthScreen({ supabaseConfig, onAuthenticated }: AuthScreenProps)
           </form>
         </div>
 
-        <p className="text-center text-[11px] text-[#9AA0A6]">
+        <p className="text-center text-[0.6875rem] text-[#9AA0A6]">
           Bring your own Kaggle GPU, OpenRouter, Groq, or OpenAI-compatible endpoint.
         </p>
       </motion.div>
