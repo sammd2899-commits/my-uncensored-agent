@@ -8,6 +8,7 @@ import type {
   ChatSession,
   CustomEndpoint,
   FeedbackCategory,
+  ImageSizeOption,
   MarketplaceCategory,
   MarketplacePersona,
   MemoryItem,
@@ -19,6 +20,7 @@ import type {
   ToolSettings,
   UsageStats,
 } from '../types';
+import { formatGeneratedImageMarker, parseGeneratedImageMarker } from '../utils/imageStore';
 import {
   DEFAULT_AGENT_SETTINGS,
   DEFAULT_APPEARANCE,
@@ -268,25 +270,37 @@ export async function pullAllFromSupabase(
       return { ok: false, error: coreErr.message };
     }
 
+    const VALID_IMAGE_SIZES = new Set<string>(['1024x1024', '768x1344', '1344x768', '512x512']);
     const endpoints: CustomEndpoint[] | undefined =
       epRes.data && epRes.data.length > 0
-        ? epRes.data.map((row) => ({
-            id: String(row.id),
-            name: String(row.name),
-            providerId: String(row.provider_id),
-            url: String(row.url),
-            apiMode: (row.api_mode || 'chat-completions') as CustomEndpoint['apiMode'],
-            defaultModel: String(row.default_model || ''),
-            discoveredModels: Array.isArray(row.discovered_models) ? row.discovered_models : [],
-            contextLength: String(row.context_length || 'Auto'),
-            apiKey: String(row.api_key || ''),
-            useForNewChats: Boolean(row.use_for_new_chats),
-            isFallback: Boolean(row.is_fallback),
-            discoverModels: row.discover_models !== false,
-            status: (row.status || 'untested') as CustomEndpoint['status'],
-            lastError: row.last_error || undefined,
-            lastTestedAt: row.last_tested_at ? Number(row.last_tested_at) : undefined,
-          }))
+        ? epRes.data.map((row) => {
+            const apiMode = (row.api_mode || 'chat-completions') as CustomEndpoint['apiMode'];
+            const rawCtx = String(row.context_length || 'Auto');
+            const defaultImageSize: ImageSizeOption | undefined =
+              apiMode === 'image-generation' && VALID_IMAGE_SIZES.has(rawCtx)
+                ? (rawCtx as ImageSizeOption)
+                : apiMode === 'image-generation'
+                  ? '1024x1024'
+                  : undefined;
+            return {
+              id: String(row.id),
+              name: String(row.name),
+              providerId: String(row.provider_id),
+              url: String(row.url),
+              apiMode,
+              defaultModel: String(row.default_model || ''),
+              discoveredModels: Array.isArray(row.discovered_models) ? row.discovered_models : [],
+              contextLength: apiMode === 'image-generation' ? 'Auto' : rawCtx,
+              defaultImageSize,
+              apiKey: String(row.api_key || ''),
+              useForNewChats: Boolean(row.use_for_new_chats),
+              isFallback: Boolean(row.is_fallback),
+              discoverModels: row.discover_models !== false,
+              status: (row.status || 'untested') as CustomEndpoint['status'],
+              lastError: row.last_error || undefined,
+              lastTestedAt: row.last_tested_at ? Number(row.last_tested_at) : undefined,
+            };
+          })
         : undefined;
 
     const folders: ChatFolder[] | undefined =
@@ -302,10 +316,12 @@ export async function pullAllFromSupabase(
     for (const row of msgRes.data || []) {
       const chatId = String(row.chat_id);
       const list = messagesByChat.get(chatId) || [];
+      const contentStr = String(row.content || '');
+      const markerPrompt = parseGeneratedImageMarker(contentStr);
       list.push({
         id: String(row.id),
         role: row.role === 'user' ? 'user' : 'assistant',
-        content: String(row.content || ''),
+        content: contentStr,
         reasoning: row.reasoning || undefined,
         originalPrompt: row.original_prompt || undefined,
         optimizedPrompt: row.optimized_prompt || undefined,
@@ -313,6 +329,9 @@ export async function pullAllFromSupabase(
         attachments: Array.isArray(row.attachments) ? row.attachments : undefined,
         toolCalls: Array.isArray(row.tool_calls) ? row.tool_calls : undefined,
         autonomousSteps: Array.isArray(row.autonomous_steps) ? row.autonomous_steps : undefined,
+        generatedImage: markerPrompt
+          ? { prompt: markerPrompt, storedLocally: true }
+          : undefined,
         endpointName: row.endpoint_name || undefined,
         modelId: row.model_id || undefined,
         error: row.error || undefined,
@@ -471,7 +490,10 @@ export async function pushEndpointsToSupabase(
     api_mode: ep.apiMode,
     default_model: ep.defaultModel,
     discovered_models: ep.discoveredModels,
-    context_length: ep.contextLength,
+    context_length:
+      ep.apiMode === 'image-generation'
+        ? ep.defaultImageSize || '1024x1024'
+        : ep.contextLength,
     api_key: ep.apiKey,
     use_for_new_chats: ep.useForNewChats,
     is_fallback: Boolean(ep.isFallback),
@@ -549,24 +571,35 @@ export async function pushChatToSupabase(
   );
 
   if (chat.messages.length > 0) {
-    const msgRows = chat.messages.map((m) => ({
-      id: m.id,
-      user_id: userId,
-      chat_id: chat.id,
-      role: m.role,
-      content: m.content,
-      reasoning: m.reasoning ?? null,
-      original_prompt: m.originalPrompt ?? null,
-      optimized_prompt: m.optimizedPrompt ?? null,
-      prompt_used: m.promptUsed ?? null,
-      attachments: m.attachments ?? null,
-      tool_calls: m.toolCalls ?? null,
-      autonomous_steps: m.autonomousSteps ?? null,
-      endpoint_name: m.endpointName ?? null,
-      model_id: m.modelId ?? null,
-      error: m.error ?? null,
-      created_at: m.createdAt,
-    }));
+    const msgRows = chat.messages.map((m) => {
+      // Never write raw base64 PNG strings into Supabase free-tier database rows
+      const isRawImageData = m.content.trim().startsWith('data:image/');
+      const safeContent =
+        m.generatedImage && !m.error
+          ? formatGeneratedImageMarker(m.generatedImage.prompt || m.promptUsed || 'Generated image')
+          : isRawImageData
+            ? formatGeneratedImageMarker(m.promptUsed || 'Generated image')
+            : m.content;
+
+      return {
+        id: m.id,
+        user_id: userId,
+        chat_id: chat.id,
+        role: m.role,
+        content: safeContent,
+        reasoning: m.reasoning ?? null,
+        original_prompt: m.originalPrompt ?? null,
+        optimized_prompt: m.optimizedPrompt ?? null,
+        prompt_used: m.promptUsed ?? null,
+        attachments: m.attachments ?? null,
+        tool_calls: m.toolCalls ?? null,
+        autonomous_steps: m.autonomousSteps ?? null,
+        endpoint_name: m.endpointName ?? null,
+        model_id: m.modelId ?? null,
+        error: m.error ?? null,
+        created_at: m.createdAt,
+      };
+    });
     await client.from('messages').upsert(msgRows, { onConflict: 'id' });
   }
 }

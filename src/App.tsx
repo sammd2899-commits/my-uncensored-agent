@@ -79,11 +79,17 @@ import {
   compactConversationHistory,
   executeAutonomousStep,
   extractNewMemories,
+  generateImageCompletion,
   optimizePrompt,
   planAutonomousSteps,
   runAgentPromptRedesign,
   streamChatCompletion,
 } from './services/apiClient';
+import {
+  deleteGeneratedImage,
+  formatGeneratedImageMarker,
+  saveGeneratedImage,
+} from './utils/imageStore';
 import {
   deleteChatFromSupabase,
   deleteEndpointFromSupabase,
@@ -544,9 +550,19 @@ export default function App() {
     setChats((prev) =>
       prev.map((chat) => ({
         ...chat,
-        messages: chat.messages.map((m) =>
-          m.phase ? { ...m, phase: undefined, isThinking: false } : m
-        ),
+        messages: chat.messages.map((m) => {
+          if (!m.phase) return m;
+          if (m.phase === 'generating-image' && !m.content) {
+            return {
+              ...m,
+              phase: undefined,
+              isThinking: false,
+              generatedImage: undefined,
+              content: 'Image generation cancelled.',
+            };
+          }
+          return { ...m, phase: undefined, isThinking: false };
+        }),
       }))
     );
     setStreamingMessageId(null);
@@ -707,6 +723,137 @@ export default function App() {
       const controller = new AbortController();
       abortControllerRef.current = controller;
       setStreamingMessageId(assistantMessageId);
+
+      // === IMAGE GENERATION ENDPOINT PATH (POST /images/generations, no SSE) ===
+      if (endpoint.apiMode === 'image-generation') {
+        const lastUserMsg = [...historyForModel].reverse().find((m) => m.role === 'user');
+        const finalPrompt = (
+          lastUserMsg?.promptUsed ||
+          lastUserMsg?.content ||
+          latestUserPrompt ||
+          ''
+        ).trim();
+        const selectedSize = endpoint.defaultImageSize || '1024x1024';
+
+        setChats((prev) =>
+          prev.map((chat) =>
+            chat.id !== chatId
+              ? chat
+              : {
+                  ...chat,
+                  updatedAt: Date.now(),
+                  messages: chat.messages.map((m) =>
+                    m.id === assistantMessageId
+                      ? {
+                          ...m,
+                          content: '',
+                          phase: 'generating-image',
+                          error: undefined,
+                          generatedImage: {
+                            prompt: finalPrompt,
+                            size: selectedSize,
+                          },
+                        }
+                      : m
+                  ),
+                }
+          )
+        );
+
+        const imgRes = await generateImageCompletion({
+          endpoint,
+          modelId,
+          prompt: finalPrompt,
+          size: selectedSize,
+          signal: controller.signal,
+        });
+
+        if (imgRes.ok) {
+          if (imgRes.dataUrl) {
+            await saveGeneratedImage(assistantMessageId, imgRes.dataUrl);
+          }
+          markEndpointStatus(endpoint.id, 'connected');
+          setUsageStats((prev) => {
+            const next = recordUsageSample(prev, {
+              tokensAdded: estimateTokens(finalPrompt),
+              modelId: modelId || endpoint.defaultModel || endpoint.name,
+              personaName: activePersona?.name || 'Image Generation',
+              messagesAdded: 1,
+            });
+            if (supabaseEnabled && authUser?.id) {
+              void pushUsageStatsToSupabase(supabaseConfig, authUser.id, next).catch(() => {});
+            }
+            return next;
+          });
+
+          const markerText = formatGeneratedImageMarker(finalPrompt);
+          setChats((prev) =>
+            prev.map((chat) => {
+              if (chat.id !== chatId) return chat;
+              const updated: ChatSession = {
+                ...chat,
+                updatedAt: Date.now(),
+                messages: chat.messages.map((m) =>
+                  m.id === assistantMessageId
+                    ? {
+                        ...m,
+                        content: markerText,
+                        isThinking: false,
+                        phase: undefined,
+                        error: undefined,
+                        generatedImage: {
+                          prompt: finalPrompt,
+                          size: imgRes.size,
+                          remoteUrl: imgRes.remoteUrl,
+                          storedLocally: Boolean(imgRes.dataUrl),
+                        },
+                      }
+                    : m
+                ),
+              };
+              syncChatAsync(updated);
+              return updated;
+            })
+          );
+          setStreamingMessageId(null);
+          abortControllerRef.current = null;
+          scrollToBottomIfFollowing();
+          return;
+        }
+
+        if (imgRes.aborted || controller.signal.aborted) {
+          return;
+        }
+
+        markEndpointStatus(endpoint.id, 'error', imgRes.error.message);
+        const errFallback = `Error (${imgRes.error.code}): ${imgRes.error.message}`;
+        setChats((prev) =>
+          prev.map((chat) => {
+            if (chat.id !== chatId) return chat;
+            const updated: ChatSession = {
+              ...chat,
+              updatedAt: Date.now(),
+              messages: chat.messages.map((m) =>
+                m.id === assistantMessageId
+                  ? {
+                      ...m,
+                      content: errFallback,
+                      isThinking: false,
+                      phase: undefined,
+                      generatedImage: undefined,
+                      error: imgRes.error,
+                    }
+                  : m
+              ),
+            };
+            syncChatAsync(updated);
+            return updated;
+          })
+        );
+        setStreamingMessageId(null);
+        abortControllerRef.current = null;
+        return;
+      }
 
       let effectivePersonaPrompt = activePersona?.systemPrompt;
       if (
@@ -1019,13 +1166,20 @@ export default function App() {
         attachments,
         createdAt: now,
       };
+      const isImageEp = activeEndpoint.apiMode === 'image-generation';
       const assistantMessage: ChatMessage = {
         id: createId('msg-a'),
         role: 'assistant',
         content: '',
         reasoning: '',
         isThinking: false,
-        phase: 'thinking',
+        phase: isImageEp ? 'generating-image' : 'thinking',
+        generatedImage: isImageEp
+          ? {
+              prompt: promptToSend,
+              size: activeEndpoint.defaultImageSize || '1024x1024',
+            }
+          : undefined,
         originalPrompt: wasOptimized ? rawUserText : undefined,
         optimizedPrompt: wasOptimized ? promptToSend : undefined,
         promptUsed: promptToSend,
@@ -1129,8 +1283,24 @@ export default function App() {
       isNearBottomRef.current = true;
       setShowJumpToBottom(false);
 
-      // Direct send when Agent Mode is OFF
-      if (!agentSettings.enabled) {
+      const isImageEndpoint = activeEndpoint.apiMode === 'image-generation';
+      const optimizerEndpoint = isImageEndpoint
+        ? endpoints.find(
+            (ep) =>
+              ep.apiMode !== 'image-generation' &&
+              Boolean(ep.url.trim()) &&
+              !ep.url.includes('your-ngrok-url')
+          )
+        : activeEndpoint;
+      const optimizerModelId = isImageEndpoint
+        ? optimizerEndpoint?.defaultModel || optimizerEndpoint?.discoveredModels[0] || ''
+        : resolvedModelId;
+
+      // Direct send when Agent Mode is OFF, or when using an image endpoint without a text optimizer
+      if (
+        !agentSettings.enabled ||
+        (isImageEndpoint && (agentSettings.mode === 'autonomous-loop' || !optimizerEndpoint))
+      ) {
         await commitAndStream({
           rawUserText: trimmed,
           promptToSend: trimmed,
@@ -1330,8 +1500,8 @@ export default function App() {
         setIsRedesigning(true);
 
         const redesign = await runAgentPromptRedesign(
-          activeEndpoint,
-          resolvedModelId,
+          optimizerEndpoint ?? activeEndpoint,
+          optimizerModelId || resolvedModelId,
           trimmed,
           agentSettings,
           controller.signal
@@ -1446,8 +1616,8 @@ export default function App() {
       let optimizedText = '';
       try {
         optimizedText = await optimizePrompt({
-          endpoint: activeEndpoint,
-          modelId: resolvedModelId,
+          endpoint: optimizerEndpoint ?? activeEndpoint,
+          modelId: optimizerModelId || resolvedModelId,
           rawText: trimmed,
           agentSettings,
           signal: step1Controller.signal,
@@ -1492,7 +1662,13 @@ export default function App() {
                     return {
                       ...m,
                       content: '',
-                      phase: 'thinking',
+                      phase: isImageEndpoint ? 'generating-image' : 'thinking',
+                      generatedImage: isImageEndpoint
+                        ? {
+                            prompt: finalPrompt,
+                            size: activeEndpoint.defaultImageSize || '1024x1024',
+                          }
+                        : undefined,
                       originalPrompt: wasOptimized ? trimmed : undefined,
                       optimizedPrompt: wasOptimized ? cleanedOptimized : undefined,
                       promptUsed: finalPrompt,
@@ -1531,6 +1707,7 @@ export default function App() {
       chats,
       commitAndStream,
       currentPersonaId,
+      endpoints,
       streamAssistantReply,
       handleStopStreaming,
       isRedesigning,
@@ -1579,7 +1756,10 @@ export default function App() {
                       content: '',
                       reasoning: '',
                       isThinking: false,
-                      phase: 'thinking',
+                      phase:
+                        activeEndpoint.apiMode === 'image-generation'
+                          ? 'generating-image'
+                          : 'thinking',
                       error: undefined,
                       endpointName: activeEndpoint.name,
                       modelId: activeModelId || activeEndpoint.defaultModel,
@@ -1690,6 +1870,10 @@ export default function App() {
   };
 
   const handleDeleteChat = (chatId: string) => {
+    const target = chats.find((c) => c.id === chatId);
+    if (target) {
+      void Promise.all(target.messages.map((m) => deleteGeneratedImage(m.id))).catch(() => {});
+    }
     setChats((prev) => prev.filter((c) => c.id !== chatId));
     if (activeChatId === chatId) {
       handleStopStreaming();
@@ -2130,6 +2314,7 @@ export default function App() {
                   onForkFromMessage={handleForkFromMessage}
                   onPreviewArtifact={setActiveArtifact}
                   onOpenQuickUrl={() => setQuickUrlOpen(true)}
+                  onStopStreaming={handleStopStreaming}
                 />
               ))}
             </div>

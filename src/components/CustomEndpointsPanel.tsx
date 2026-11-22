@@ -15,7 +15,7 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
-import type { ApiMode, CustomEndpoint, EndpointStatus } from '../types';
+import type { ApiMode, CustomEndpoint, EndpointStatus, ImageSizeOption } from '../types';
 import { normalizeEndpointUrl, slugifyProviderId } from '../utils/endpointUtils';
 import { testEndpointConnection } from '../services/apiClient';
 import { KaggleSetupGuideModal } from './KaggleSetupGuideModal';
@@ -25,6 +25,14 @@ const API_MODES: Array<{ value: ApiMode; label: string }> = [
   { value: 'chat-completions', label: 'Chat Completions' },
   { value: 'responses', label: 'Responses API' },
   { value: 'anthropic-messages', label: 'Anthropic Messages' },
+  { value: 'image-generation', label: 'Image Generation' },
+];
+
+const IMAGE_SIZE_OPTIONS: Array<{ value: ImageSizeOption; label: string }> = [
+  { value: '1024x1024', label: '1024×1024 (Square)' },
+  { value: '768x1344', label: '768×1344 (Portrait)' },
+  { value: '1344x768', label: '1344×768 (Landscape)' },
+  { value: '512x512', label: '512×512 (Fast)' },
 ];
 
 interface EndpointFormState {
@@ -37,6 +45,7 @@ interface EndpointFormState {
   defaultModel: string;
   discoveredModels: string[];
   contextLength: string;
+  defaultImageSize: ImageSizeOption;
   apiKey: string;
   useForNewChats: boolean;
   isFallback: boolean;
@@ -56,6 +65,7 @@ function createBlankForm(): EndpointFormState {
     defaultModel: '',
     discoveredModels: [],
     contextLength: 'Auto',
+    defaultImageSize: '1024x1024',
     apiKey: '',
     useForNewChats: true,
     isFallback: false,
@@ -75,6 +85,7 @@ function formFromEndpoint(ep: CustomEndpoint): EndpointFormState {
     defaultModel: ep.defaultModel,
     discoveredModels: ep.discoveredModels ?? [],
     contextLength: ep.contextLength || 'Auto',
+    defaultImageSize: ep.defaultImageSize || '1024x1024',
     apiKey: ep.apiKey || '',
     useForNewChats: ep.useForNewChats,
     isFallback: Boolean(ep.isFallback),
@@ -274,7 +285,8 @@ export function CustomEndpointsPanel({
       apiMode: form.apiMode,
       defaultModel,
       discoveredModels: mergedDiscovered,
-      contextLength: form.contextLength.trim() || 'Auto',
+      contextLength: form.apiMode === 'image-generation' ? 'Auto' : form.contextLength.trim() || 'Auto',
+      defaultImageSize: form.apiMode === 'image-generation' ? form.defaultImageSize : undefined,
       apiKey: form.apiKey.trim(),
       useForNewChats: form.useForNewChats,
       isFallback: form.isFallback,
@@ -362,6 +374,11 @@ export function CustomEndpointsPanel({
                       {isActive && (
                         <span className="text-[0.8125rem] font-medium text-[#1A73E8] dark:text-[#8AB4F8] shrink-0">
                           · Active
+                        </span>
+                      )}
+                      {ep.apiMode === 'image-generation' && (
+                        <span className="text-[0.8125rem] font-medium text-purple-600 dark:text-purple-300 shrink-0">
+                          · Image
                         </span>
                       )}
                       {ep.isFallback && (
@@ -525,7 +542,7 @@ export function CustomEndpointsPanel({
           </div>
         </div>
 
-        {/* Row 3: API Mode Segmented Pill Selector */}
+        {/* Row 3: API Mode Segmented Selector */}
         <div>
           <span className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5">
             API Mode
@@ -533,7 +550,7 @@ export function CustomEndpointsPanel({
           <div
             role="radiogroup"
             aria-label="API Mode"
-            className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-xl bg-[#E9EEF6] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537]"
+            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1 p-1 rounded-xl bg-[#E9EEF6] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537]"
           >
             {API_MODES.map((mode) => {
               const active = form.apiMode === mode.value;
@@ -557,7 +574,7 @@ export function CustomEndpointsPanel({
           </div>
         </div>
 
-        {/* Row 4: Default Model (combo input + discovered dropdown) & Context */}
+        {/* Row 4: Default Model + Context (Text) or Default Image Size (Image Generation) */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="sm:col-span-2">
             <label
@@ -572,7 +589,7 @@ export function CustomEndpointsPanel({
                 type="text"
                 value={form.defaultModel}
                 onChange={(e) => setForm((prev) => ({ ...prev, defaultModel: e.target.value }))}
-                placeholder="huihui-qwen3.8-27b"
+                placeholder={form.apiMode === 'image-generation' ? 'qwen-image' : 'huihui-qwen3.8-27b'}
                 className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
               />
               {availableModels.length > 0 && (
@@ -597,22 +614,50 @@ export function CustomEndpointsPanel({
             </div>
           </div>
 
-          <div>
-            <label
-              htmlFor="ep-context"
-              className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
-            >
-              Context
-            </label>
-            <input
-              id="ep-context"
-              type="text"
-              value={form.contextLength}
-              onChange={(e) => setForm((prev) => ({ ...prev, contextLength: e.target.value }))}
-              placeholder="Auto or 32768"
-              className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
-            />
-          </div>
+          {form.apiMode === 'image-generation' ? (
+            <div>
+              <label
+                htmlFor="ep-image-size"
+                className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+              >
+                Default Image Size
+              </label>
+              <select
+                id="ep-image-size"
+                value={form.defaultImageSize}
+                onChange={(e) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    defaultImageSize: e.target.value as ImageSizeOption,
+                  }))
+                }
+                className="w-full h-11 px-3 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4] cursor-pointer"
+              >
+                {IMAGE_SIZE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div>
+              <label
+                htmlFor="ep-context"
+                className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+              >
+                Context
+              </label>
+              <input
+                id="ep-context"
+                type="text"
+                value={form.contextLength}
+                onChange={(e) => setForm((prev) => ({ ...prev, contextLength: e.target.value }))}
+                placeholder="Auto or 49152"
+                className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
+              />
+            </div>
+          )}
         </div>
 
         {/* Row 5: API Key with show/hide eye icon */}

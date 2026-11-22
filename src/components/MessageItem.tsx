@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -7,18 +8,28 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
+  Download,
   FileText,
   GitBranch,
+  Image as ImageIcon,
   Link2,
   ListChecks,
   Loader2,
+  Maximize2,
   Pencil,
   RefreshCw,
+  Square,
   Volume2,
   VolumeX,
   Wrench,
+  X,
 } from 'lucide-react';
 import type { ArtifactPreview, ChatMessage } from '../types';
+import {
+  getCachedGeneratedImage,
+  getGeneratedImage,
+  parseGeneratedImageMarker,
+} from '../utils/imageStore';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { SparkleIcon } from './SparkleIcon';
 
@@ -32,6 +43,7 @@ interface MessageItemProps {
   onForkFromMessage: (messageId: string) => void;
   onPreviewArtifact: (artifact: ArtifactPreview) => void;
   onOpenQuickUrl: () => void;
+  onStopStreaming?: () => void;
 }
 
 export function MessageItem({
@@ -44,6 +56,7 @@ export function MessageItem({
   onForkFromMessage,
   onPreviewArtifact,
   onOpenQuickUrl,
+  onStopStreaming,
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -52,6 +65,18 @@ export function MessageItem({
   const [stepsOpen, setStepsOpen] = useState(true);
   const [openToolIds, setOpenToolIds] = useState<Record<string, boolean>>({});
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [localImageDataUrl, setLocalImageDataUrl] = useState<string | null>(() =>
+    getCachedGeneratedImage(message.id)
+  );
+  const [imageHydrating, setImageHydrating] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  const markerPrompt = parseGeneratedImageMarker(message.content);
+  const imagePrompt = message.generatedImage?.prompt ?? markerPrompt ?? null;
+  const isGeneratingImage = isStreaming && message.phase === 'generating-image';
+  const hasGeneratedImageMessage =
+    message.role === 'assistant' && !message.error && (isGeneratingImage || imagePrompt !== null);
+  const resolvedImageSrc = localImageDataUrl || message.generatedImage?.remoteUrl || null;
 
   useEffect(() => {
     return () => {
@@ -60,6 +85,83 @@ export function MessageItem({
       }
     };
   }, [isSpeaking]);
+
+  // Hydrate locally stored generated image from IndexedDB across page reloads
+  useEffect(() => {
+    if (!hasGeneratedImageMessage || isGeneratingImage) return;
+    if (message.generatedImage?.remoteUrl) return;
+
+    const cached = getCachedGeneratedImage(message.id);
+    if (cached) {
+      setLocalImageDataUrl(cached);
+      return;
+    }
+
+    let cancelled = false;
+    setImageHydrating(true);
+    void getGeneratedImage(message.id).then((dataUrl) => {
+      if (!cancelled) {
+        setLocalImageDataUrl(dataUrl);
+        setImageHydrating(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasGeneratedImageMessage, isGeneratingImage, message.id, message.generatedImage?.remoteUrl, message.generatedImage?.storedLocally]);
+
+  // Close Lightbox on Escape key
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxOpen]);
+
+  const handleDownloadImage = async () => {
+    if (!resolvedImageSrc) return;
+    const slug = (imagePrompt || 'lumina-image')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'lumina-image';
+    const filename = `${slug}.png`;
+
+    try {
+      if (resolvedImageSrc.startsWith('data:')) {
+        const a = document.createElement('a');
+        a.href = resolvedImageSrc;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        return;
+      }
+
+      const res = await fetch(resolvedImageSrc, {
+        headers: { 'ngrok-skip-browser-warning': 'true' },
+      });
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objUrl), 2000);
+    } catch {
+      const a = document.createElement('a');
+      a.href = resolvedImageSrc;
+      a.download = filename;
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+  };
 
   const handleCopy = () => {
     onCopy(message.content);
@@ -189,15 +291,17 @@ export function MessageItem({
 
   // Assistant Message
   const phaseLabel =
-    message.phase === 'optimizing'
-      ? 'Optimizing prompt...'
-      : message.phase === 'planning'
-        ? 'Planning autonomous steps...'
-        : message.phase === 'executing'
-          ? 'Executing autonomous plan...'
-          : message.phase === 'tools'
-            ? 'Running client tools...'
-            : 'Thinking...';
+    message.phase === 'generating-image'
+      ? 'Generating image...'
+      : message.phase === 'optimizing'
+        ? 'Optimizing prompt...'
+        : message.phase === 'planning'
+          ? 'Planning autonomous steps...'
+          : message.phase === 'executing'
+            ? 'Executing autonomous plan...'
+            : message.phase === 'tools'
+              ? 'Running client tools...'
+              : 'Thinking...';
 
   return (
     <motion.div
@@ -361,15 +465,173 @@ export function MessageItem({
           </div>
         )}
 
+        {/* Image Generation Shimmer Skeleton Card (with Stop/Cancel) */}
+        {isGeneratingImage && !message.error && (
+          <div
+            role="status"
+            aria-label="Generating image"
+            className="rounded-2xl max-w-full sm:max-w-md border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9] dark:bg-[#1E1F20] overflow-hidden"
+          >
+            <div className="relative aspect-square w-full bg-gradient-to-br from-[#232527] via-[#2B2D30] to-[#1A1B1C] animate-pulse flex flex-col items-center justify-center gap-3 p-6 text-center">
+              <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center">
+                <ImageIcon className="w-6 h-6 text-[#8AB4F8]" />
+              </div>
+              <div className="space-y-1">
+                <div className="text-sm font-medium text-[#E3E3E3]">
+                  Generating image...
+                </div>
+                {message.generatedImage?.size && (
+                  <div className="text-xs font-mono text-[#9AA0A6]">
+                    {message.generatedImage.size}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-t border-[#DDE3EA] dark:border-[#333537] bg-white/60 dark:bg-[#131314]/80">
+              <span className="text-xs text-[#5F6368] dark:text-[#9AA0A6] truncate">
+                {imagePrompt || 'Rendering on your custom endpoint...'}
+              </span>
+              {onStopStreaming && (
+                <button
+                  type="button"
+                  onClick={onStopStreaming}
+                  aria-label="Cancel image generation"
+                  className="h-8 px-3 rounded-full bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-600 dark:text-rose-300 inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Cancel</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Waiting across Step 1 / Autonomous Loop / Tools / Step 2 */}
-        {isStreaming && !message.content && !message.error && (
+        {isStreaming && !isGeneratingImage && !message.content && !message.error && (
           <div className="py-1 text-sm text-[#5F6368] dark:text-[#9AA0A6] flex items-center gap-2">
             <span>{phaseLabel}</span>
           </div>
         )}
 
-        {/* Main Markdown Content */}
-        {Boolean(message.content) && (
+        {/* Generated Image Card + Lightbox + 1-Click PNG Download */}
+        {hasGeneratedImageMessage && !isGeneratingImage && (
+          <div className="space-y-2">
+            {resolvedImageSrc ? (
+              <div className="rounded-2xl max-w-full sm:max-w-md border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9] dark:bg-[#1E1F20] overflow-hidden shadow-sm">
+                <div className="relative group">
+                  <button
+                    type="button"
+                    onClick={() => setLightboxOpen(true)}
+                    aria-label="Open full-screen image preview"
+                    className="block w-full text-left cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4]"
+                  >
+                    <img
+                      src={resolvedImageSrc}
+                      alt={imagePrompt || 'Generated image'}
+                      className="w-full h-auto block object-contain bg-[#131314]"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxOpen(true)}
+                    aria-label="Expand image"
+                    title="Expand"
+                    className="absolute top-2.5 right-2.5 h-8 w-8 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 border-t border-[#DDE3EA] dark:border-[#333537] bg-white/75 dark:bg-[#1E1F20]">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] truncate" title={imagePrompt || undefined}>
+                      {imagePrompt || 'Generated image'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadImage()}
+                    aria-label="Download image as PNG"
+                    className="h-8 px-3 rounded-full bg-[#E9EEF6] dark:bg-[#282A2C] hover:bg-[#DDE3EA] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#4285F4]" />
+                    <span>Download .png</span>
+                  </button>
+                </div>
+              </div>
+            ) : imageHydrating ? (
+              <div className="rounded-2xl max-w-full sm:max-w-md border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9] dark:bg-[#1E1F20] p-4 flex items-center gap-2.5 text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+                <Loader2 className="w-4 h-4 animate-spin text-[#4285F4]" />
+                <span>Loading saved image from device storage...</span>
+              </div>
+            ) : (
+              <div className="rounded-2xl max-w-full sm:max-w-md border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/75 dark:bg-[#1E1F20] p-4 space-y-1.5">
+                <div className="flex items-center gap-2 text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                  <ImageIcon className="w-4 h-4 text-[#4285F4] shrink-0" />
+                  <span>Generated Image</span>
+                </div>
+                {imagePrompt && (
+                  <p className="text-sm text-[#1F1F1F] dark:text-[#E3E3E3] leading-relaxed">
+                    {imagePrompt}
+                  </p>
+                )}
+                <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+                  Stored locally on the device where it was generated to preserve cloud storage.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Full-screen Dark Lightbox Modal */}
+        {lightboxOpen && resolvedImageSrc && typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Generated image full-screen preview"
+              onClick={() => setLightboxOpen(false)}
+              className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 sm:p-8"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="relative max-w-[95vw] max-h-[92vh] flex flex-col items-center gap-3"
+              >
+                <div className="w-full flex items-center justify-between gap-3 text-white">
+                  <p className="text-xs sm:text-sm text-white/80 truncate max-w-[65vw]">
+                    {imagePrompt || 'Generated image'}
+                  </p>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadImage()}
+                      className="h-9 px-3.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Download .png</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLightboxOpen(false)}
+                      aria-label="Close image preview"
+                      className="h-9 w-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <X className="w-4.5 h-4.5" />
+                    </button>
+                  </div>
+                </div>
+                <img
+                  src={resolvedImageSrc}
+                  alt={imagePrompt || 'Generated image'}
+                  className="max-w-full max-h-[82vh] rounded-2xl border border-white/15 object-contain shadow-2xl"
+                />
+              </div>
+            </div>,
+            document.body
+          )}
+
+        {/* Main Markdown Content (hidden when rendering a dedicated generated image card) */}
+        {Boolean(message.content) && !hasGeneratedImageMessage && (
           <MarkdownRenderer
             content={message.content}
             onPreviewArtifact={onPreviewArtifact}

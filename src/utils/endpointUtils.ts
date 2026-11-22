@@ -38,9 +38,35 @@ export function buildModelsUrl(baseUrl: string): string {
   return `${clean}/models`;
 }
 
+export function buildImagesUrl(baseUrl: string): string {
+  const clean = normalizeEndpointUrl(baseUrl);
+  if (!clean) return '';
+  if (clean.endsWith('/images/generations')) return clean;
+  return `${clean}/images/generations`;
+}
+
+export function buildHealthUrls(baseUrl: string): string[] {
+  const clean = normalizeEndpointUrl(baseUrl);
+  if (!clean) return [];
+  const candidates: string[] = [];
+  if (clean.endsWith('/health')) {
+    candidates.push(clean);
+  } else {
+    candidates.push(`${clean}/health`);
+    if (clean.endsWith('/v1')) {
+      candidates.push(`${clean.slice(0, -3)}/health`);
+    }
+  }
+  return Array.from(new Set(candidates));
+}
+
 export function buildChatUrl(baseUrl: string, apiMode: ApiMode): string {
   const clean = normalizeEndpointUrl(baseUrl);
   if (!clean) return '';
+
+  if (apiMode === 'image-generation') {
+    return buildImagesUrl(clean);
+  }
 
   if (apiMode === 'responses') {
     return clean.endsWith('/responses') ? clean : `${clean}/responses`;

@@ -2,11 +2,14 @@ import type {
   AgentModeSettings,
   ChatMessage,
   CustomEndpoint,
+  ImageSizeOption,
   MemoryItem,
   MessageErrorInfo,
 } from '../types';
 import {
   buildChatUrl,
+  buildHealthUrls,
+  buildImagesUrl,
   buildModelsUrl,
   buildRequestHeaders,
   classifyEndpointError,
@@ -60,11 +63,41 @@ export async function testEndpointConnection(
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   const started = performance.now();
+  const headers = buildRequestHeaders(endpoint.apiKey, endpoint.apiMode);
+
+  const tryHealthFallback = async (): Promise<TestEndpointResult | null> => {
+    if (endpoint.apiMode !== 'image-generation') return null;
+    const healthUrls = buildHealthUrls(normalized);
+    for (const healthUrl of healthUrls) {
+      try {
+        const res = await fetch(healthUrl, {
+          method: 'GET',
+          headers,
+          signal: controller.signal,
+        });
+        const latencyMs = Math.round(performance.now() - started);
+        if (!res.ok) continue;
+        const text = await res.text();
+        const trimmedHealth = text.trim().toLowerCase();
+        if (trimmedHealth.startsWith('<!doctype html') || trimmedHealth.startsWith('<html')) {
+          continue;
+        }
+        return {
+          ok: true,
+          models: [],
+          latencyMs,
+        };
+      } catch {
+        // Try next candidate health URL
+      }
+    }
+    return null;
+  };
 
   try {
     const response = await fetch(modelsUrl, {
       method: 'GET',
-      headers: buildRequestHeaders(endpoint.apiKey, endpoint.apiMode),
+      headers,
       signal: controller.signal,
     });
 
@@ -72,6 +105,8 @@ export async function testEndpointConnection(
     const bodyText = await response.text();
 
     if (!response.ok) {
+      const healthResult = await tryHealthFallback();
+      if (healthResult) return healthResult;
       return {
         ok: false,
         models: [],
@@ -82,6 +117,8 @@ export async function testEndpointConnection(
 
     const trimmed = bodyText.trim().toLowerCase();
     if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) {
+      const healthResult = await tryHealthFallback();
+      if (healthResult) return healthResult;
       return {
         ok: false,
         models: [],
@@ -97,6 +134,13 @@ export async function testEndpointConnection(
         models = extractModelsFromResponse(parsed);
       }
     } catch {
+      if (endpoint.apiMode === 'image-generation') {
+        return {
+          ok: true,
+          models: [],
+          latencyMs,
+        };
+      }
       return {
         ok: false,
         models: [],
@@ -115,6 +159,10 @@ export async function testEndpointConnection(
       latencyMs,
     };
   } catch (err) {
+    if (!(err instanceof Error && err.name === 'AbortError')) {
+      const healthResult = await tryHealthFallback();
+      if (healthResult) return healthResult;
+    }
     const latencyMs = Math.round(performance.now() - started);
     if (err instanceof Error && err.name === 'AbortError') {
       return {
@@ -132,6 +180,260 @@ export async function testEndpointConnection(
     };
   } finally {
     window.clearTimeout(timer);
+  }
+}
+
+function normalizeImageValue(raw: string): { dataUrl?: string; remoteUrl?: string } | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^data:image\//i.test(trimmed)) {
+    return { dataUrl: trimmed };
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return { remoteUrl: trimmed };
+  }
+  // Raw base64 payload (strip whitespace/newlines if any)
+  const cleanB64 = trimmed.replace(/\s+/g, '');
+  if (!cleanB64) return null;
+  return { dataUrl: `data:image/png;base64,${cleanB64}` };
+}
+
+/**
+ * Parses common OpenAI / Kaggle / FastAPI image generation JSON responses:
+ * 1. OpenAI `{ data: [{ b64_json: "..." }] }`
+ * 2. OpenAI `{ data: [{ url: "https://..." }] }`
+ * 3. Simple `{ image: "<base64 or url>" }` / `{ image_base64 }` / `{ b64_json }` / `{ images: [...] }`
+ */
+export function parseImageJsonPayload(
+  payload: unknown
+): { dataUrl?: string; remoteUrl?: string } | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const obj = payload as Record<string, unknown>;
+
+  if (Array.isArray(obj.data) && obj.data.length > 0) {
+    const first = obj.data[0];
+    if (typeof first === 'string') {
+      return normalizeImageValue(first);
+    }
+    if (first && typeof first === 'object') {
+      const item = first as Record<string, unknown>;
+      if (typeof item.b64_json === 'string' && item.b64_json.trim()) {
+        return normalizeImageValue(item.b64_json);
+      }
+      if (typeof item.url === 'string' && item.url.trim()) {
+        return normalizeImageValue(item.url);
+      }
+      if (typeof item.image === 'string' && item.image.trim()) {
+        return normalizeImageValue(item.image);
+      }
+    }
+  }
+
+  for (const key of ['image', 'image_base64', 'b64_json', 'url'] as const) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) {
+      return normalizeImageValue(val);
+    }
+  }
+
+  if (Array.isArray(obj.images) && obj.images.length > 0 && typeof obj.images[0] === 'string') {
+    return normalizeImageValue(obj.images[0]);
+  }
+
+  return null;
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Failed to decode binary image response.'));
+      }
+    };
+    reader.onerror = () => reject(reader.error || new Error('Failed to read image blob.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export type ImageGenerationResult =
+  | { ok: true; dataUrl?: string; remoteUrl?: string; size: string }
+  | { ok: false; aborted: boolean; error: MessageErrorInfo };
+
+/**
+ * Sends a POST request to `{endpoint.url}/images/generations` for custom image-generation
+ * endpoints (e.g. Kaggle Qwen-Image / FastAPI / OpenAI-compatible servers).
+ */
+export async function generateImageCompletion(params: {
+  endpoint: CustomEndpoint;
+  modelId: string;
+  prompt: string;
+  size?: ImageSizeOption;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}): Promise<ImageGenerationResult> {
+  const { endpoint, modelId, prompt, size, signal, timeoutMs = 180_000 } = params;
+  const url = buildImagesUrl(endpoint.url);
+  if (!url) {
+    return {
+      ok: false,
+      aborted: false,
+      error: {
+        code: 'EMPTY_URL',
+        message: 'No endpoint URL configured.',
+        hint: 'Tap "Update Endpoint URL" to configure your image generation server.',
+        isNgrokOffline: true,
+      },
+    };
+  }
+
+  const effectiveModel = modelId.trim() || endpoint.defaultModel.trim() || 'qwen-image';
+  const selectedSize = size || endpoint.defaultImageSize || '1024x1024';
+
+  const controller = new AbortController();
+  let timedOut = false;
+  let userAborted = Boolean(signal?.aborted);
+
+  const onUserAbort = () => {
+    userAborted = true;
+    controller.abort();
+  };
+
+  if (signal) {
+    if (signal.aborted) {
+      return { ok: false, aborted: true, error: { code: 'ABORTED', message: 'Request stopped.' } };
+    }
+    signal.addEventListener('abort', onUserAbort, { once: true });
+  }
+
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: buildRequestHeaders(endpoint.apiKey, 'image-generation'),
+      body: JSON.stringify({
+        model: effectiveModel,
+        prompt,
+        n: 1,
+        size: selectedSize,
+        response_format: 'b64_json',
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const errBody = await response.text().catch(() => '');
+      return {
+        ok: false,
+        aborted: false,
+        error: classifyEndpointError(response.status, errBody),
+      };
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+
+    // Format 3: Raw image binary response (content-type: image/*)
+    if (contentType.startsWith('image/')) {
+      const blob = await response.blob();
+      const dataUrl = await blobToDataUrl(blob);
+      return { ok: true, dataUrl, size: selectedSize };
+    }
+
+    const bodyText = await response.text();
+    const lower = bodyText.trim().toLowerCase();
+    if (contentType.includes('text/html') || lower.startsWith('<!doctype html') || lower.startsWith('<html')) {
+      return {
+        ok: false,
+        aborted: false,
+        error: classifyEndpointError(200, bodyText),
+      };
+    }
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(bodyText);
+    } catch {
+      return {
+        ok: false,
+        aborted: false,
+        error: {
+          code: 'INVALID_IMAGE_RESPONSE',
+          message: 'Image server returned an unrecognized response format.',
+          hint: 'Expected JSON with data[0].b64_json, data[0].url, { image }, or raw image/* binary.',
+        },
+      };
+    }
+
+    // Check for embedded error object
+    if (parsedJson && typeof parsedJson === 'object') {
+      const errField = (parsedJson as Record<string, unknown>).error;
+      if (errField) {
+        const errMsg =
+          typeof errField === 'string'
+            ? errField
+            : typeof (errField as Record<string, unknown>).message === 'string'
+              ? String((errField as Record<string, unknown>).message)
+              : 'Image generation failed on the server.';
+        return {
+          ok: false,
+          aborted: false,
+          error: {
+            code: 'IMAGE_GEN_ERROR',
+            message: errMsg,
+            hint: 'Click Retry or check your Kaggle image server logs.',
+          },
+        };
+      }
+    }
+
+    const extracted = parseImageJsonPayload(parsedJson);
+    if (!extracted || (!extracted.dataUrl && !extracted.remoteUrl)) {
+      return {
+        ok: false,
+        aborted: false,
+        error: {
+          code: 'EMPTY_IMAGE_RESPONSE',
+          message: 'Image server responded OK, but no image data was found in the payload.',
+          hint: 'Ensure your endpoint returns data[0].b64_json, data[0].url, { image: "<base64>" }, or image/* binary.',
+        },
+      };
+    }
+
+    return {
+      ok: true,
+      dataUrl: extracted.dataUrl,
+      remoteUrl: extracted.remoteUrl,
+      size: selectedSize,
+    };
+  } catch (err) {
+    if (userAborted) {
+      return { ok: false, aborted: true, error: { code: 'ABORTED', message: 'Request stopped.' } };
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        aborted: false,
+        error: {
+          code: 'TIMEOUT',
+          message: 'Image generation timed out waiting for the server.',
+          hint: 'Kaggle image models can take 30–120s on first run. Click Retry once the server finishes warming up.',
+        },
+      };
+    }
+    return {
+      ok: false,
+      aborted: false,
+      error: classifyEndpointError(undefined, undefined, err),
+    };
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener('abort', onUserAbort);
   }
 }
 

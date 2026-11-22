@@ -553,5 +553,48 @@ test('multiUserUtils validates share UUID paths, marketplace limits, feedback li
   assert.equal(summary.topPersona, 'Coding Agent');
 });
 
+test('image generation endpoint URLs, flexible response parsing, and lightweight Supabase markers work cleanly', async () => {
+  const { buildChatUrl, buildHealthUrls, buildImagesUrl } = await import('./endpointUtils');
+  const { parseImageJsonPayload } = await import('../services/apiClient');
+  const { formatGeneratedImageMarker, parseGeneratedImageMarker } = await import('./imageStore');
+
+  assert.equal(
+    buildImagesUrl('https://qwen-img.ngrok-free.app/v1/'),
+    'https://qwen-img.ngrok-free.app/v1/images/generations'
+  );
+  assert.equal(
+    buildChatUrl('https://qwen-img.ngrok-free.app/v1', 'image-generation'),
+    'https://qwen-img.ngrok-free.app/v1/images/generations'
+  );
+  assert.deepEqual(buildHealthUrls('https://qwen-img.ngrok-free.app/v1/'), [
+    'https://qwen-img.ngrok-free.app/v1/health',
+    'https://qwen-img.ngrok-free.app/health',
+  ]);
+
+  // 1. OpenAI data[0].b64_json
+  const fromB64 = parseImageJsonPayload({ data: [{ b64_json: 'iVBORw0KGgo=' }] });
+  assert.deepEqual(fromB64, { dataUrl: 'data:image/png;base64,iVBORw0KGgo=' });
+
+  // 2. OpenAI data[0].url
+  const fromUrl = parseImageJsonPayload({
+    data: [{ url: 'https://qwen-img.ngrok-free.app/files/out.png' }],
+  });
+  assert.deepEqual(fromUrl, { remoteUrl: 'https://qwen-img.ngrok-free.app/files/out.png' });
+
+  // 3. Simple { image: "<base64>" } fallback
+  const fromSimple = parseImageJsonPayload({ image: 'iVBORw0KGgo=' });
+  assert.deepEqual(fromSimple, { dataUrl: 'data:image/png;base64,iVBORw0KGgo=' });
+
+  // 4. Data URL already prefixed
+  const fromPrefixed = parseImageJsonPayload({ image: 'data:image/webp;base64,UklGRg==' });
+  assert.deepEqual(fromPrefixed, { dataUrl: 'data:image/webp;base64,UklGRg==' });
+
+  // Lightweight marker round-trip (zero base64 stored in Supabase)
+  const marker = formatGeneratedImageMarker('A neon cyberpunk cat riding a skateboard');
+  assert.equal(marker, '[Generated image: A neon cyberpunk cat riding a skateboard]');
+  assert.equal(parseGeneratedImageMarker(marker), 'A neon cyberpunk cat riding a skateboard');
+  assert.equal(parseGeneratedImageMarker('Just a normal text reply'), null);
+});
+
 
 

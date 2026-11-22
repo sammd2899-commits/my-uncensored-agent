@@ -2,7 +2,10 @@ export type ApiMode =
   | 'auto'
   | 'chat-completions'
   | 'responses'
-  | 'anthropic-messages';
+  | 'anthropic-messages'
+  | 'image-generation';
+
+export type ImageSizeOption = '1024x1024' | '768x1344' | '1344x768' | '512x512';
 
 export type EndpointStatus = 'untested' | 'connected' | 'error';
 
@@ -14,7 +17,8 @@ export interface CustomEndpoint {
   apiMode: ApiMode;
   defaultModel: string;
   discoveredModels: string[];
-  contextLength: string; // "Auto" or numeric string like "32768"
+  contextLength: string; // "Auto" or numeric string like "49152"
+  defaultImageSize?: ImageSizeOption;
   apiKey: string;
   useForNewChats: boolean;
   isFallback?: boolean;
@@ -140,7 +144,21 @@ export interface MessageErrorInfo {
   isNgrokOffline?: boolean;
 }
 
-export type MessagePhase = 'optimizing' | 'planning' | 'executing' | 'tools' | 'thinking' | 'streaming';
+export type MessagePhase =
+  | 'optimizing'
+  | 'planning'
+  | 'executing'
+  | 'tools'
+  | 'thinking'
+  | 'streaming'
+  | 'generating-image';
+
+export interface GeneratedImageMeta {
+  prompt: string;
+  size?: string;
+  remoteUrl?: string;
+  storedLocally?: boolean;
+}
 
 export interface ChatMessage {
   id: string;
@@ -155,6 +173,7 @@ export interface ChatMessage {
   attachments?: FileAttachment[];
   toolCalls?: ToolCallRecord[];
   autonomousSteps?: AutonomousStep[];
+  generatedImage?: GeneratedImageMeta;
   endpointName?: string;
   modelId?: string;
   createdAt: number;
