@@ -151,7 +151,7 @@ export function Sidebar({
               }}
               autoFocus
               aria-label="Rename chat title"
-              className="flex-1 min-w-0 bg-transparent px-2 py-1 text-xs text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none"
+              className="flex-1 min-w-0 bg-transparent px-2 py-1 text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none"
             />
             <button
               type="button"
@@ -185,12 +185,12 @@ export function Sidebar({
                   onSelectChat(chat.id);
                   if (isMobile) onCloseMobile();
                 }}
-                className="flex-1 min-w-0 flex items-center gap-2 pl-3 pr-1 py-2 text-left text-[13px] cursor-pointer"
+                className="flex-1 min-w-0 flex items-center gap-2.5 pl-3.5 pr-1 py-2.5 text-left text-[15px] sm:text-[15.5px] leading-snug cursor-pointer"
               >
                 {chat.pinned ? (
-                  <Pin className="w-3 h-3 shrink-0 text-[#4285F4] fill-current" />
+                  <Pin className="w-3.5 h-3.5 shrink-0 text-[#4285F4] fill-current" />
                 ) : (
-                  <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                  <MessageSquare className="w-4 h-4 shrink-0 opacity-70" />
                 )}
                 <span className="truncate">{chat.title}</span>
               </button>
@@ -338,7 +338,7 @@ export function Sidebar({
             {isMobile ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
           {!isCollapsed && isMobile && (
-            <span className="text-sm font-semibold tracking-tight pr-2">Lumina</span>
+            <span className="text-base font-semibold tracking-tight pr-2">Lumina</span>
           )}
         </div>
 
@@ -350,8 +350,8 @@ export function Sidebar({
           }}
           aria-label="New Chat"
           title="New Chat"
-          className={`inline-flex items-center justify-center gap-2.5 h-10 rounded-full bg-[#E9EEF6] dark:bg-[#282A2C] hover:bg-[#DDE3EA] dark:hover:bg-[#333537] text-[#1F1F1F] dark:text-[#E3E3E3] text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
-            isCollapsed ? 'w-10 px-0' : 'px-4 self-start'
+          className={`inline-flex items-center justify-center gap-2.5 min-h-[44px] rounded-full bg-[#E9EEF6] dark:bg-[#282A2C] hover:bg-[#DDE3EA] dark:hover:bg-[#333537] text-[#1F1F1F] dark:text-[#E3E3E3] text-[15px] sm:text-[15.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            isCollapsed ? 'w-11 px-0' : 'px-4 py-2.5 self-start'
           }`}
         >
           <Plus className="w-4 h-4 shrink-0" />
@@ -362,29 +362,29 @@ export function Sidebar({
           <div className="relative">
             <Search
               aria-hidden="true"
-              className="w-3.5 h-3.5 text-[#5F6368] dark:text-[#9AA0A6] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-4 h-4 text-[#5F6368] dark:text-[#9AA0A6] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
             />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search titles & messages..."
+              placeholder="Search chats..."
               aria-label="Search chats"
-              className="w-full h-9 pl-8.5 pr-3 rounded-xl bg-white/80 dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368] dark:placeholder:text-[#9AA0A6] focus:outline-none focus:border-[#4285F4]"
+              className="w-full h-11 pl-10 pr-3 rounded-xl bg-white/80 dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368] dark:placeholder:text-[#9AA0A6] focus:outline-none focus:border-[#4285F4]"
             />
           </div>
         )}
       </div>
 
       {/* Middle: Pinned, Collapsible Project Folders, and Recent Chats */}
-      <div className="flex-1 overflow-y-auto px-2 py-1 space-y-3">
+      <div className="flex-1 overflow-y-auto px-2 py-1 space-y-3.5">
         {!isCollapsed ? (
           <>
             {/* Pinned Section */}
             {pinnedChats.length > 0 && (
               <div>
-                <div className="px-3 py-1 text-[11px] font-medium text-[#5F6368] dark:text-[#9AA0A6] flex items-center gap-1.5">
-                  <Pin className="w-3 h-3 text-[#4285F4]" />
+                <div className="px-3 py-1.5 text-[13px] font-medium text-[#5F6368] dark:text-[#9AA0A6] flex items-center gap-1.5">
+                  <Pin className="w-3.5 h-3.5 text-[#4285F4]" />
                   <span>Pinned</span>
                 </div>
                 <ul className="space-y-0.5" role="list">
@@ -395,16 +395,16 @@ export function Sidebar({
 
             {/* Project Folders Section */}
             <div>
-              <div className="px-3 py-1 flex items-center justify-between text-[11px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+              <div className="px-3 py-1.5 flex items-center justify-between text-[13px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
                 <span>Folders</span>
                 <button
                   type="button"
                   onClick={() => setAddingFolder((p) => !p)}
                   aria-label="New Folder"
                   title="New Folder"
-                  className="p-1 rounded-md hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] cursor-pointer"
+                  className="p-1.5 rounded-md hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] cursor-pointer"
                 >
-                  <FolderPlus className="w-3.5 h-3.5" />
+                  <FolderPlus className="w-4 h-4" />
                 </button>
               </div>
 
@@ -435,7 +435,7 @@ export function Sidebar({
 
                   return (
                     <div key={folder.id}>
-                      <div className="group flex items-center justify-between px-2 py-1 rounded-xl hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] text-xs">
+                      <div className="group flex items-center justify-between px-2.5 py-2.5 rounded-xl hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] text-[15px] sm:text-[15.5px]">
                         <button
                           type="button"
                           onClick={() =>
@@ -444,16 +444,16 @@ export function Sidebar({
                               [folder.id]: !prev[folder.id],
                             }))
                           }
-                          className="flex-1 min-w-0 flex items-center gap-1.5 text-left text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] cursor-pointer"
+                          className="flex-1 min-w-0 flex items-center gap-2 text-left text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer"
                         >
                           {isFolderCollapsed ? (
-                            <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                            <ChevronRight className="w-4 h-4 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
                           ) : (
-                            <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                            <ChevronDown className="w-4 h-4 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
                           )}
-                          <Folder className="w-3.5 h-3.5 shrink-0 text-[#4285F4]/80" />
+                          <Folder className="w-4 h-4 shrink-0 text-[#4285F4]/85" />
                           <span className="truncate font-medium">{folder.name}</span>
-                          <span className="text-[10px] font-mono opacity-60">
+                          <span className="text-xs font-mono opacity-60 tabular-nums">
                             ({folderChats.length})
                           </span>
                         </button>
@@ -466,9 +466,9 @@ export function Sidebar({
                             }}
                             title={`New chat in ${folder.name}`}
                             aria-label={`New chat in ${folder.name}`}
-                            className="p-1 rounded-md text-[#5F6368] hover:text-[#1A73E8] cursor-pointer"
+                            className="p-1.5 rounded-md text-[#5F6368] hover:text-[#1A73E8] cursor-pointer"
                           >
-                            <Plus className="w-3 h-3" />
+                            <Plus className="w-3.5 h-3.5" />
                           </button>
                           {!isBuiltin && (
                             <button
@@ -476,9 +476,9 @@ export function Sidebar({
                               onClick={() => onDeleteFolder(folder.id)}
                               title={`Delete folder ${folder.name}`}
                               aria-label={`Delete folder ${folder.name}`}
-                              className="p-1 rounded-md text-[#5F6368] hover:text-rose-500 cursor-pointer"
+                              className="p-1.5 rounded-md text-[#5F6368] hover:text-rose-500 cursor-pointer"
                             >
-                              <Trash2 className="w-3 h-3" />
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           )}
                         </div>
@@ -497,11 +497,11 @@ export function Sidebar({
 
             {/* Recent / Unfiled Chats */}
             <div>
-              <div className="px-3 py-1 text-[11px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+              <div className="px-3 py-1.5 text-[13px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
                 Recent
               </div>
               {unpinnedChats.filter((c) => !c.folderId).length === 0 ? (
-                <p className="px-3 py-2 text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+                <p className="px-3 py-2 text-[14px] text-[#5F6368] dark:text-[#9AA0A6]">
                   {normalizedQuery
                     ? filteredChats.length === 0
                       ? 'No matching chats.'
@@ -551,13 +551,13 @@ export function Sidebar({
           >
             <div
               title={authUser.email}
-              className="w-7 h-7 rounded-full bg-gradient-to-br from-[#4285F4] via-[#9B72CB] to-[#D96570] text-white text-[11px] font-semibold flex items-center justify-center shrink-0"
+              className="w-8 h-8 rounded-full bg-gradient-to-br from-[#4285F4] via-[#9B72CB] to-[#D96570] text-white text-xs font-semibold flex items-center justify-center shrink-0"
             >
               {getUserInitials(authUser.email)}
             </div>
             {!isCollapsed && (
               <span
-                className="flex-1 min-w-0 text-xs text-[#1F1F1F] dark:text-[#E3E3E3] truncate"
+                className="flex-1 min-w-0 text-[15px] sm:text-[15.5px] text-[#1F1F1F] dark:text-[#E3E3E3] truncate"
                 title={authUser.email}
               >
                 {authUser.email}
@@ -571,9 +571,9 @@ export function Sidebar({
               }}
               aria-label="Sign out"
               title="Sign out"
-              className="h-8 w-8 rounded-full flex items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:text-rose-500 hover:bg-rose-500/10 transition-colors shrink-0 cursor-pointer"
+              className="h-9 w-9 rounded-full flex items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:text-rose-500 hover:bg-rose-500/10 transition-colors shrink-0 cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         )}
@@ -586,15 +586,15 @@ export function Sidebar({
           }}
           aria-label="Open Settings"
           title="Settings"
-          className={`w-full flex items-center gap-3 h-10 rounded-full hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3] transition-colors cursor-pointer ${
-            isCollapsed ? 'justify-center px-0 w-10' : 'px-3.5'
+          className={`w-full flex items-center gap-3 py-2.5 min-h-[44px] rounded-full hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] transition-colors cursor-pointer ${
+            isCollapsed ? 'justify-center px-0 w-11' : 'px-3.5'
           }`}
         >
-          <Settings className="w-4 h-4 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
+          <Settings className="w-4.5 h-4.5 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
           {!isCollapsed && <span className="flex-1 text-left">Settings</span>}
           {!isCollapsed && (
             <span
-              className="inline-flex items-center gap-1.5 text-[11px] font-normal text-[#5F6368] dark:text-[#9AA0A6]"
+              className="inline-flex items-center gap-1.5 text-xs font-normal text-[#5F6368] dark:text-[#9AA0A6]"
               title={`Endpoint status: ${statusLabel}`}
             >
               <span className={`w-2 h-2 rounded-full ${statusColor}`} aria-hidden="true" />
@@ -621,7 +621,7 @@ export function Sidebar({
       <aside
         aria-label="Chat history sidebar"
         className={`hidden md:block shrink-0 h-full transition-[width] duration-200 ease-out ${
-          desktopCollapsed ? 'w-[72px]' : 'w-[276px]'
+          desktopCollapsed ? 'w-[72px]' : 'w-[288px]'
         }`}
       >
         {renderSidebarBody(desktopCollapsed, false)}

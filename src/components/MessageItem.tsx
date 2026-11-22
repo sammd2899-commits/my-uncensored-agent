@@ -105,7 +105,7 @@ export function MessageItem({
               onChange={(e) => setEditDraft(e.target.value)}
               rows={3}
               aria-label="Edit message"
-              className="w-full bg-transparent text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none resize-y"
+              className="w-full bg-transparent text-[15.5px] sm:text-[16px] leading-7 text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none resize-y"
             />
             <div className="flex items-center justify-end gap-2 mt-2">
               <button
@@ -142,7 +142,7 @@ export function MessageItem({
                 ))}
               </div>
             )}
-            <div className="px-4 sm:px-5 py-3 rounded-3xl rounded-tr-lg bg-[#E9EEF6] dark:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3] text-[15px] leading-relaxed whitespace-pre-wrap break-words">
+            <div className="px-4 sm:px-5 py-3 rounded-3xl rounded-tr-lg bg-[#E9EEF6] dark:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3] text-[15.5px] sm:text-[16px] leading-7 whitespace-pre-wrap break-words">
               {message.content}
             </div>
             <div className="flex items-center gap-1 mt-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity">

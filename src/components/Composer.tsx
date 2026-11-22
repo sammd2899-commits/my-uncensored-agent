@@ -502,7 +502,7 @@ export function Composer({
               rows={1}
               placeholder="Ask anything..."
               aria-label="Message input"
-              className="block w-full min-h-[38px] max-h-[160px] px-1 py-1 bg-transparent text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368] dark:placeholder:text-[#9AA0A6] text-[15px] leading-5 resize-none outline-none border-0 relative z-10"
+              className="block w-full min-h-[38px] max-h-[160px] px-1 py-1 bg-transparent text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368] dark:placeholder:text-[#9AA0A6] text-[16px] leading-6 resize-none outline-none border-0 relative z-10"
             />
           </div>
 

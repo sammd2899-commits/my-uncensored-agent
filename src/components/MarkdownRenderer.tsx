@@ -114,7 +114,7 @@ interface MarkdownRendererProps {
 
 export function MarkdownRenderer({ content, onPreviewArtifact }: MarkdownRendererProps) {
   return (
-    <div className="markdown-body text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3] break-words">
+    <div className="markdown-body text-[15.5px] sm:text-[16px] leading-7 text-[#1F1F1F] dark:text-[#E3E3E3] break-words">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{

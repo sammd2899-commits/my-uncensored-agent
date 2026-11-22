@@ -129,7 +129,7 @@ export function SharedChatView({
                 {chat.messages.map((msg) =>
                   msg.role === 'user' ? (
                     <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-[85%] sm:max-w-[78%] rounded-3xl rounded-br-lg bg-[#282A2C] px-5 py-3.5 text-[15px] leading-relaxed text-[#E3E3E3] whitespace-pre-wrap break-words">
+                      <div className="max-w-[85%] sm:max-w-[78%] rounded-3xl rounded-br-lg bg-[#282A2C] px-5 py-3.5 text-[15.5px] sm:text-[16px] leading-7 text-[#E3E3E3] whitespace-pre-wrap break-words">
                         {msg.content}
                       </div>
                     </div>
@@ -139,7 +139,7 @@ export function SharedChatView({
                         <SparkleIcon className="w-4 h-4" />
                       </div>
                       <div className="flex-1 min-w-0 space-y-2">
-                        <div className="text-[15px] leading-[1.68] text-[#E3E3E3]">
+                        <div className="text-[15.5px] sm:text-[16px] leading-7 text-[#E3E3E3]">
                           <MarkdownRenderer content={msg.content} />
                         </div>
                         <div className="flex items-center gap-2 pt-0.5">

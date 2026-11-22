@@ -187,6 +187,7 @@ export default function App() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('endpoints');
+  const [settingsOpenMobileMenu, setSettingsOpenMobileMenu] = useState(true);
   const [quickUrlOpen, setQuickUrlOpen] = useState(false);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactPreview | null>(null);
   const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null);
@@ -1001,6 +1002,7 @@ export default function App() {
       if (!activeEndpoint) {
         addToast('error', 'Please add an endpoint in Settings first.');
         setSettingsTab('endpoints');
+        setSettingsOpenMobileMenu(false);
         setSettingsOpen(true);
         return;
       }
@@ -1114,6 +1116,7 @@ export default function App() {
       if (!activeEndpoint) {
         addToast('error', 'Configure an endpoint in Settings to start chatting.');
         setSettingsTab('endpoints');
+        setSettingsOpenMobileMenu(false);
         setSettingsOpen(true);
         return;
       }
@@ -2065,6 +2068,7 @@ export default function App() {
         onDeleteFolder={handleDeleteFolder}
         onOpenSettings={() => {
           setSettingsTab('endpoints');
+          setSettingsOpenMobileMenu(true);
           setSettingsOpen(true);
         }}
         onSignOut={() => void handleSignOut()}
@@ -2080,6 +2084,7 @@ export default function App() {
           onSelectEndpointAndModel={handleSelectEndpointAndModel}
           onOpenSettings={() => {
             setSettingsTab('endpoints');
+            setSettingsOpenMobileMenu(false);
             setSettingsOpen(true);
           }}
         />
@@ -2182,6 +2187,7 @@ export default function App() {
             onDeletePersona={handleDeletePersona}
             onOpenMarketplace={() => {
               setSettingsTab('marketplace');
+              setSettingsOpenMobileMenu(false);
               setSettingsOpen(true);
             }}
             slashCommands={slashCommands}
@@ -2213,6 +2219,7 @@ export default function App() {
         onUpdateEndpoint={handleSaveEndpoint}
         onOpenFullSettings={() => {
           setSettingsTab('endpoints');
+          setSettingsOpenMobileMenu(false);
           setSettingsOpen(true);
         }}
         onToast={addToast}
@@ -2225,10 +2232,11 @@ export default function App() {
         onSkip={handleSkipOnboarding}
       />
 
-      {/* Hermes-Style Settings Modal */}
+      {/* ChatGPT Web-Style Full-Screen Settings Overlay */}
       <SettingsModal
         open={settingsOpen}
         initialTab={settingsTab}
+        openMobileMenu={settingsOpenMobileMenu}
         endpoints={endpoints}
         activeEndpointId={activeEndpoint?.id ?? ''}
         lastSuccessAt={lastSuccessAt}

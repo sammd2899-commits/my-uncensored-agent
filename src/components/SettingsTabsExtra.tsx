@@ -48,31 +48,31 @@ export function ModelParametersPanel({
   };
 
   return (
-    <div className="space-y-5 max-w-2xl">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
-            <SlidersHorizontal className="w-4 h-4 text-[#4285F4]" />
+          <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
+            <SlidersHorizontal className="w-5 h-5 text-[#4285F4]" />
             <span>Model Parameters</span>
           </h3>
-          <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+          <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
             Fine-tune sampling behavior, output token budget, and reasoning mode for your custom endpoints.
           </p>
         </div>
         <button
           type="button"
           onClick={handleReset}
-          className="h-9 px-3.5 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 cursor-pointer"
+          className="h-10 px-4 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 cursor-pointer"
         >
-          <RotateCcw className="w-3.5 h-3.5" />
+          <RotateCcw className="w-4 h-4" />
           <span>Reset Defaults</span>
         </button>
       </div>
 
-      <div className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/55 p-4 sm:p-5 space-y-5">
+      <div className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 p-4 sm:p-6 space-y-6">
         {/* Temperature */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-[15px] sm:text-[15.5px]">
             <label htmlFor="param-temp" className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
               Temperature
             </label>
@@ -92,14 +92,14 @@ export function ModelParametersPanel({
             }
             className="w-full accent-[#1A73E8] cursor-pointer"
           />
-          <p className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6]">
+          <p className="text-[14px] sm:text-[15px] text-[#5F6368] dark:text-[#9AA0A6] leading-relaxed">
             Lower values produce more deterministic answers; higher values increase creativity.
           </p>
         </div>
 
         {/* Top-P */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-[15px] sm:text-[15.5px]">
             <label htmlFor="param-top-p" className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
               Top-P (Nucleus Sampling)
             </label>
@@ -122,8 +122,8 @@ export function ModelParametersPanel({
         </div>
 
         {/* Repeat Penalty */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-[15px] sm:text-[15.5px]">
             <label htmlFor="param-repeat" className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
               Repeat Penalty
             </label>
@@ -146,8 +146,8 @@ export function ModelParametersPanel({
         </div>
 
         {/* Max Tokens */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs">
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between text-[15px] sm:text-[15.5px]">
             <label htmlFor="param-max-tokens" className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
               Max Tokens
             </label>
@@ -180,22 +180,22 @@ export function ModelParametersPanel({
                 maxTokens: Math.max(128, Number(e.target.value) || DEFAULT_AGENT_SETTINGS.maxTokens),
               })
             }
-            className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+            className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
           />
-          <p className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6]">
+          <p className="text-[14px] sm:text-[15px] text-[#5F6368] dark:text-[#9AA0A6] leading-relaxed">
             Generous default ({DEFAULT_AGENT_SETTINGS.maxTokens}) prevents replies from cutting off prematurely while still obeying explicit length instructions.
           </p>
         </div>
 
         {/* Thinking Mode Toggle */}
-        <label className="flex items-center justify-between gap-4 p-3.5 rounded-2xl bg-white/80 dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] cursor-pointer">
+        <label className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-white/80 dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] cursor-pointer">
           <div className="flex items-center gap-3 min-w-0">
-            <Brain className="w-4 h-4 text-[#9B72CB] shrink-0" />
+            <Brain className="w-5 h-5 text-[#9B72CB] shrink-0" />
             <div>
-              <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+              <div className="text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                 Thinking Mode
               </div>
-              <div className="text-[11px] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
+              <div className="text-[13px] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
                 chat_template_kwargs.enable_thinking: {agentSettings.enableThinking ? 'true' : 'false'}
               </div>
             </div>
@@ -207,7 +207,7 @@ export function ModelParametersPanel({
               onUpdateAgentSettings({ ...agentSettings, enableThinking: e.target.checked })
             }
             aria-label="Toggle Thinking Mode"
-            className="w-4 h-4 accent-[#9B72CB] cursor-pointer"
+            className="w-5 h-5 accent-[#9B72CB] cursor-pointer shrink-0"
           />
         </label>
       </div>
@@ -247,23 +247,23 @@ export function MemoryPanel({
   };
 
   return (
-    <div className="space-y-5 max-w-2xl">
+    <div className="space-y-6">
       <div>
-        <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
-          <Brain className="w-4 h-4 text-[#9B72CB]" />
+        <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
+          <Brain className="w-5 h-5 text-[#9B72CB]" />
           <span>Persistent Personal Memory</span>
         </h3>
-        <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+        <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
           Enabled memories are automatically injected into your system context across all chats.
         </p>
       </div>
 
-      <label className="flex items-center justify-between gap-4 p-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50 cursor-pointer">
+      <label className="flex items-center justify-between gap-4 p-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 cursor-pointer">
         <div>
-          <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <div className="text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
             Auto-Save Memories
           </div>
-          <div className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+          <div className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
             After each reply, quietly extract new enduring facts/preferences using your active Custom Endpoint.
           </div>
         </div>
@@ -271,23 +271,23 @@ export function MemoryPanel({
           type="checkbox"
           checked={autoSaveMemories}
           onChange={(e) => onToggleAutoSave(e.target.checked)}
-          className="w-4 h-4 accent-[#9B72CB] cursor-pointer"
+          className="w-5 h-5 accent-[#9B72CB] cursor-pointer shrink-0"
         />
       </label>
 
-      <form onSubmit={handleAdd} className="flex flex-col sm:flex-row gap-2">
+      <form onSubmit={handleAdd} className="flex flex-col sm:flex-row gap-2.5">
         <input
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder="Add a fact or preference (e.g. I run Qwen 27B on Kaggle T4 GPUs)"
-          className="flex-1 h-10 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-sm text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+          className="flex-1 h-11 px-3.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
         />
         <select
           value={category}
           onChange={(e) => setCategory(e.target.value)}
           aria-label="Memory category"
-          className="h-10 px-3 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer"
+          className="h-11 px-3.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer"
         >
           <option value="preference">Preference</option>
           <option value="profile">Profile</option>
@@ -296,30 +296,30 @@ export function MemoryPanel({
         </select>
         <button
           type="submit"
-          className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+          className="h-11 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[15px] font-medium inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Add</span>
         </button>
       </form>
 
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         {memories.length === 0 ? (
-          <div className="p-6 rounded-2xl border border-dashed border-[#DDE3EA] dark:border-[#333537] text-center text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+          <div className="p-6 rounded-2xl border border-dashed border-[#DDE3EA] dark:border-[#333537] text-center text-[15px] text-[#5F6368] dark:text-[#9AA0A6]">
             No memories stored yet. Add your stack, hardware, or preferred style above.
           </div>
         ) : (
           memories.map((mem) => (
             <div
               key={mem.id}
-              className="flex items-start gap-3 p-3.5 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50"
+              className="flex items-start gap-3 p-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70"
             >
               <input
                 type="checkbox"
                 checked={mem.enabled}
                 onChange={(e) => onUpdateMemory({ ...mem, enabled: e.target.checked, updatedAt: Date.now() })}
                 aria-label={`Enable memory: ${mem.content}`}
-                className="mt-1 w-4 h-4 accent-[#9B72CB] cursor-pointer"
+                className="mt-1 w-4.5 h-4.5 accent-[#9B72CB] cursor-pointer"
               />
               <div className="flex-1 min-w-0">
                 {editingId === mem.id ? (
@@ -336,7 +336,7 @@ export function MemoryPanel({
                         if (e.key === 'Escape') setEditingId(null);
                       }}
                       autoFocus
-                      className="flex-1 h-8 px-2.5 rounded-lg bg-white dark:bg-[#1E1F20] border border-[#4285F4] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+                      className="flex-1 h-10 px-3 rounded-lg bg-white dark:bg-[#131314] border border-[#4285F4] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3]"
                     />
                     <button
                       type="button"
@@ -346,7 +346,7 @@ export function MemoryPanel({
                         }
                         setEditingId(null);
                       }}
-                      className="h-8 px-2.5 rounded-lg bg-[#1A73E8] text-white text-xs cursor-pointer"
+                      className="h-10 px-3.5 rounded-lg bg-[#1A73E8] text-white text-[14px] font-medium cursor-pointer"
                     >
                       Save
                     </button>
@@ -354,7 +354,7 @@ export function MemoryPanel({
                 ) : (
                   <>
                     <p
-                      className={`text-sm leading-relaxed ${
+                      className={`text-[15px] sm:text-[15.5px] leading-relaxed ${
                         mem.enabled
                           ? 'text-[#1F1F1F] dark:text-[#E3E3E3]'
                           : 'text-[#5F6368] dark:text-[#9AA0A6] line-through'
@@ -362,7 +362,7 @@ export function MemoryPanel({
                     >
                       {mem.content}
                     </p>
-                    <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-[#E9EEF6] dark:bg-[#282A2C] text-[10px] font-mono uppercase text-[#5F6368] dark:text-[#9AA0A6]">
+                    <span className="inline-block mt-1 text-[13px] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
                       {mem.category}
                     </span>
                   </>
@@ -376,17 +376,17 @@ export function MemoryPanel({
                     setEditDraft(mem.content);
                   }}
                   aria-label="Edit memory"
-                  className="p-1.5 rounded-lg text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] cursor-pointer"
+                  className="p-2 rounded-lg text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] cursor-pointer"
                 >
-                  <Pencil className="w-3.5 h-3.5" />
+                  <Pencil className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   onClick={() => onDeleteMemory(mem.id)}
                   aria-label="Delete memory"
-                  className="p-1.5 rounded-lg text-[#5F6368] dark:text-[#9AA0A6] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                  className="p-2 rounded-lg text-[#5F6368] dark:text-[#9AA0A6] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-4 h-4" />
                 </button>
               </div>
             </div>
@@ -438,23 +438,23 @@ export function PersonasPanel({
   };
 
   return (
-    <div className="space-y-5 max-w-2xl">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#4285F4]" />
-            <span>Personas & Profiles</span>
+          <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
+            <Sparkles className="w-5 h-5 text-[#4285F4]" />
+            <span>Personas &amp; Profiles</span>
           </h3>
-          <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+          <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
             Switch built-in personas for your chats or add your own custom profiles.
           </p>
         </div>
         <button
           type="button"
           onClick={() => setCreating((prev) => !prev)}
-          className="h-9 px-3.5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[15px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
         >
-          <Plus className="w-3.5 h-3.5" />
+          <Plus className="w-4 h-4" />
           <span>New Persona</span>
         </button>
       </div>
@@ -462,35 +462,35 @@ export function PersonasPanel({
       {creating && (
         <form
           onSubmit={handleCreate}
-          className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/55 p-4 space-y-3"
+          className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 p-4 sm:p-5 space-y-3.5"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Persona Name (e.g. Rust Architect)"
               required
-              className="h-9 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+              className="h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3]"
             />
             <input
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Short description (optional)"
-              className="h-9 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+              className="h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3]"
             />
           </div>
           <textarea
-            rows={3}
+            rows={4}
             value={systemPrompt}
             onChange={(e) => setSystemPrompt(e.target.value)}
             placeholder="System prompt instructions..."
             required
-            className="w-full p-2.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+            className="w-full p-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3]"
           />
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs text-[#5F6368] dark:text-[#9AA0A6]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-[15px] text-[#5F6368] dark:text-[#9AA0A6]">
               <span>Default Temp</span>
               <input
                 type="range"
@@ -501,19 +501,19 @@ export function PersonasPanel({
                 onChange={(e) => setTemperature(Number(e.target.value))}
                 className="w-28 accent-[#1A73E8]"
               />
-              <span className="font-mono">{temperature.toFixed(2)}</span>
+              <span className="font-mono tabular-nums">{temperature.toFixed(2)}</span>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setCreating(false)}
-                className="h-8 px-3 rounded-xl text-xs text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] cursor-pointer"
+                className="h-10 px-4 rounded-xl text-[15px] text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="h-8 px-3.5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-xs font-medium cursor-pointer"
+                className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[15px] font-medium cursor-pointer"
               >
                 Save Persona
               </button>
@@ -522,17 +522,17 @@ export function PersonasPanel({
         </form>
       )}
 
-      <div className="space-y-2.5">
+      <div className="space-y-3">
         {personas.map((persona) => {
           const isActive = persona.id === activePersonaId;
 
           return (
             <div
               key={persona.id}
-              className={`rounded-2xl border p-3.5 transition-colors ${
+              className={`rounded-2xl border p-4 transition-colors ${
                 isActive
                   ? 'border-[#4285F4] bg-[#4285F4]/10'
-                  : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50'
+                  : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70'
               }`}
             >
               <div className="flex items-start justify-between gap-3">
@@ -541,21 +541,21 @@ export function PersonasPanel({
                   onClick={() => onSelectPersona(persona)}
                   className="flex-1 min-w-0 text-left cursor-pointer"
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                       {persona.name}
                     </span>
-                    <span className="text-[11px] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
+                    <span className="text-[13px] font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6]">
                       T={persona.temperature.toFixed(2)}
                     </span>
                     {isActive && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1A73E8] dark:text-[#8AB4F8]">
-                        <Check className="w-3 h-3" />
+                      <span className="inline-flex items-center gap-1 text-[13px] font-medium text-[#1A73E8] dark:text-[#8AB4F8]">
+                        <Check className="w-3.5 h-3.5" />
                         Active
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+                  <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                     {persona.description}
                   </p>
                 </button>
@@ -615,36 +615,36 @@ export function SlashCommandsPanel({
   };
 
   return (
-    <div className="space-y-5 max-w-2xl">
+    <div className="space-y-6">
       <div>
-        <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
-          <Terminal className="w-4 h-4 text-[#4285F4]" />
-          <span>Slash Commands & Prompt Templates</span>
+        <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
+          <Terminal className="w-5 h-5 text-[#4285F4]" />
+          <span>Slash Commands &amp; Prompt Templates</span>
         </h3>
-        <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+        <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
           Type <code className="font-mono">/</code> at the start of the composer to insert reusable templates instantly.
         </p>
       </div>
 
       <form
         onSubmit={handleSubmit}
-        className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/55 p-4 space-y-3"
+        className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 p-4 sm:p-5 space-y-3.5"
       >
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <input
             type="text"
             value={trigger}
             onChange={(e) => setTrigger(e.target.value)}
             placeholder="/review"
             required
-            className="h-9 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
+            className="h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
           />
           <input
             type="text"
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             placeholder="Code Review"
-            className="h-9 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+            className="h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3]"
           />
         </div>
         <input
@@ -652,7 +652,7 @@ export function SlashCommandsPanel({
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="Short description shown in command menu"
-          className="w-full h-9 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+          className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3]"
         />
         <textarea
           rows={3}
@@ -660,33 +660,33 @@ export function SlashCommandsPanel({
           onChange={(e) => setTemplate(e.target.value)}
           placeholder="Prompt prefix injected when selected..."
           required
-          className="w-full p-2.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+          className="w-full p-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3]"
         />
         <button
           type="submit"
-          className="h-9 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+          className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[15px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
         >
-          <Plus className="w-3.5 h-3.5" />
+          <Plus className="w-4 h-4" />
           <span>Add Slash Command</span>
         </button>
       </form>
 
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         {commands.map((cmd) => (
           <div
             key={cmd.id}
-            className="flex items-start justify-between gap-3 p-3.5 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50"
+            className="flex items-start justify-between gap-3 p-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70"
           >
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded-md bg-[#D3E3FD] dark:bg-[#004A77]/55 text-[#041E49] dark:text-[#C2E7FF] text-xs font-mono font-medium">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span className="font-mono text-[14px] font-semibold text-[#1A73E8] dark:text-[#8AB4F8]">
                   {cmd.trigger}
                 </span>
-                <span className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                <span className="text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                   {cmd.label}
                 </span>
               </div>
-              <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-1">
+              <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                 {cmd.description}
               </p>
             </div>
@@ -695,9 +695,9 @@ export function SlashCommandsPanel({
                 type="button"
                 onClick={() => onDeleteCommand(cmd.id)}
                 aria-label={`Delete command ${cmd.trigger}`}
-                className="p-1.5 rounded-lg text-[#5F6368] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                className="p-2 rounded-lg text-[#5F6368] hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer shrink-0"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 className="w-4 h-4" />
               </button>
             )}
           </div>
@@ -768,30 +768,30 @@ export function SecurityPanel({
   };
 
   return (
-    <div className="space-y-5 max-w-xl">
+    <div className="space-y-6">
       <div>
-        <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-emerald-500" />
-          <span>Security & Session Controls</span>
+        <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
+          <ShieldCheck className="w-5 h-5 text-emerald-500" />
+          <span>Security &amp; Session Controls</span>
         </h3>
-        <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+        <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
           Protect your personal AI workspace with an optional 4–6 digit PIN (stored only as a salted SHA-256 hash).
         </p>
       </div>
 
       <form
         onSubmit={handleSetPin}
-        className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/55 p-4 space-y-3"
+        className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 p-4 sm:p-5 space-y-4"
       >
         <div className="flex items-center justify-between">
-          <span className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <span className="text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
             App PIN Lock
           </span>
           <span
-            className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+            className={`text-[14px] font-medium ${
               security.pinEnabled
-                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                : 'bg-[#E9EEF6] dark:bg-[#282A2C] text-[#5F6368] dark:text-[#9AA0A6]'
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-[#5F6368] dark:text-[#9AA0A6]'
             }`}
           >
             {security.pinEnabled ? 'Active' : 'Off'}
@@ -806,11 +806,11 @@ export function SecurityPanel({
             value={currentPin}
             onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, ''))}
             placeholder="Current PIN"
-            className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-sm font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
+            className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
           />
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <input
             type="password"
             inputMode="numeric"
@@ -818,7 +818,7 @@ export function SecurityPanel({
             value={newPin}
             onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
             placeholder="New 4–6 digit PIN"
-            className="h-10 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-sm font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
+            className="h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
           />
           <input
             type="password"
@@ -827,20 +827,20 @@ export function SecurityPanel({
             value={confirmPin}
             onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
             placeholder="Confirm PIN"
-            className="h-10 px-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-sm font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
+            className="h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3]"
           />
         </div>
 
         {error && (
-          <p role="alert" className="text-xs text-rose-500">
+          <p role="alert" className="text-[15px] text-rose-500">
             {error}
           </p>
         )}
 
-        <div className="flex flex-wrap items-center gap-2 pt-1">
+        <div className="flex flex-wrap items-center gap-2.5 pt-1">
           <button
             type="submit"
-            className="h-9 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-xs font-medium cursor-pointer"
+            className="h-10 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[15px] font-medium cursor-pointer"
           >
             {security.pinEnabled ? 'Update PIN' : 'Enable PIN Lock'}
           </button>
@@ -849,15 +849,15 @@ export function SecurityPanel({
               <button
                 type="button"
                 onClick={onLockNow}
-                className="h-9 px-3.5 rounded-xl bg-white dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-10 px-4 rounded-xl bg-white dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <Lock className="w-3.5 h-3.5" />
+                <Lock className="w-4 h-4" />
                 <span>Lock Now</span>
               </button>
               <button
                 type="button"
                 onClick={() => void handleDisablePin()}
-                className="h-9 px-3.5 rounded-xl border border-rose-500/35 text-rose-500 hover:bg-rose-500/10 text-xs font-medium cursor-pointer"
+                className="h-10 px-4 rounded-xl border border-rose-500/35 text-rose-500 hover:bg-rose-500/10 text-[15px] font-medium cursor-pointer"
               >
                 Disable PIN
               </button>

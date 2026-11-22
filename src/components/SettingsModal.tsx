@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowLeft,
   Brain,
   Database,
   Download,
@@ -9,7 +10,9 @@ import {
   MessageSquarePlus,
   Moon,
   Palette,
+  PanelLeft,
   RotateCcw,
+  Search,
   Server,
   ShieldCheck,
   SlidersHorizontal,
@@ -67,6 +70,7 @@ import {
 interface SettingsModalProps {
   open: boolean;
   initialTab?: SettingsTab;
+  openMobileMenu?: boolean;
   endpoints: CustomEndpoint[];
   activeEndpointId: string;
   lastSuccessAt: number | null;
@@ -104,29 +108,114 @@ interface SettingsModalProps {
   onToast: (type: 'success' | 'error' | 'info', message: string) => void;
 }
 
-const NAV_ITEMS: Array<{
+interface SettingsNavItem {
   id: SettingsTab;
-  group?: string;
   label: string;
   icon: typeof Server;
-}> = [
-  { id: 'endpoints', group: 'Providers', label: 'Custom Endpoints', icon: Server },
-  { id: 'parameters', group: 'Intelligence', label: 'Model Parameters', icon: SlidersHorizontal },
-  { id: 'agent', label: 'Agent Mode', icon: Wand2 },
-  { id: 'personas', label: 'Personas', icon: Sparkles },
-  { id: 'marketplace', label: 'Persona Marketplace', icon: Store },
-  { id: 'memory', label: 'Memory & Context', icon: Brain },
-  { id: 'commands', label: 'Slash Commands', icon: Terminal },
-  { id: 'usage', group: 'Workspace', label: 'Usage & Speed', icon: Gauge },
-  { id: 'appearance', label: 'Appearance', icon: Palette },
-  { id: 'security', label: 'Security', icon: ShieldCheck },
-  { id: 'data', label: 'Data & Backup', icon: Database },
-  { id: 'feedback', label: 'Send Feedback', icon: MessageSquarePlus },
+  keywords: string;
+}
+
+interface SettingsNavGroup {
+  title: string;
+  items: SettingsNavItem[];
+}
+
+const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
+  {
+    title: 'Workspace',
+    items: [
+      {
+        id: 'endpoints',
+        label: 'Custom Endpoints',
+        icon: Server,
+        keywords: 'api url ngrok kaggle lm studio vllm provider model key timer',
+      },
+      {
+        id: 'parameters',
+        label: 'Model Parameters',
+        icon: SlidersHorizontal,
+        keywords: 'temperature top-p max tokens repeat penalty thinking reasoning',
+      },
+      {
+        id: 'agent',
+        label: 'Agent Mode',
+        icon: Wand2,
+        keywords: 'optimizer autonomous loop rewrite preview auto-send instructions',
+      },
+      {
+        id: 'personas',
+        label: 'Personas',
+        icon: Sparkles,
+        keywords: 'profiles system prompt machiavelli coding assistant',
+      },
+      {
+        id: 'marketplace',
+        label: 'Persona Marketplace',
+        icon: Store,
+        keywords: 'library community browse import publish prompts',
+      },
+      {
+        id: 'commands',
+        label: 'Slash Commands',
+        icon: Terminal,
+        keywords: 'templates shortcuts trigger /',
+      },
+    ],
+  },
+  {
+    title: 'Personalization',
+    items: [
+      {
+        id: 'memory',
+        label: 'Memory & Context',
+        icon: Brain,
+        keywords: 'persistent facts preferences auto-save',
+      },
+      {
+        id: 'appearance',
+        label: 'Appearance',
+        icon: Palette,
+        keywords: 'theme dark light compact mode density',
+      },
+      {
+        id: 'usage',
+        label: 'Usage & Speed',
+        icon: Gauge,
+        keywords: 'tokens messages speed dashboard stats analytics',
+      },
+    ],
+  },
+  {
+    title: 'Account & Data',
+    items: [
+      {
+        id: 'security',
+        label: 'Security (PIN)',
+        icon: ShieldCheck,
+        keywords: 'pin lock password protection session',
+      },
+      {
+        id: 'data',
+        label: 'Data & Backup',
+        icon: Database,
+        keywords: 'export import json encrypted aes clear history',
+      },
+      {
+        id: 'feedback',
+        label: 'Send Feedback',
+        icon: MessageSquarePlus,
+        keywords: 'bug report feature request support',
+      },
+    ],
+  },
 ];
+
+const ALL_NAV_ITEMS = SETTINGS_NAV_GROUPS.flatMap((g) => g.items);
 
 export function SettingsModal({
   open,
   initialTab = 'endpoints',
+  openMobileMenu = true,
   endpoints,
   activeEndpointId,
   lastSuccessAt,
@@ -164,31 +253,68 @@ export function SettingsModal({
   onToast,
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(openMobileMenu);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [confirmClear, setConfirmClear] = useState(false);
   const [backupPassword, setBackupPassword] = useState('');
   const [pendingEncryptedImport, setPendingEncryptedImport] = useState<string | null>(null);
   const [decryptPassword, setDecryptPassword] = useState('');
   const [showIosInstallTip, setShowIosInstallTip] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const contentScrollRef = useRef<HTMLDivElement>(null);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   useEffect(() => {
     if (open) {
       setActiveTab(initialTab);
+      setMobileDrawerOpen(openMobileMenu);
+      setSearchQuery('');
       setConfirmClear(false);
       setPendingEncryptedImport(null);
       setDecryptPassword('');
     }
-  }, [open, initialTab]);
+  }, [open, initialTab, openMobileMenu]);
 
   useEffect(() => {
     if (!open) return;
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (mobileDrawerOpen && window.innerWidth < 768) {
+          setMobileDrawerOpen(false);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [open, onClose]);
+  }, [open, mobileDrawerOpen, onClose]);
+
+  const filteredGroups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return SETTINGS_NAV_GROUPS;
+    return SETTINGS_NAV_GROUPS.map((group) => ({
+      ...group,
+      items: group.items.filter(
+        (item) =>
+          item.label.toLowerCase().includes(q) ||
+          group.title.toLowerCase().includes(q) ||
+          item.keywords.toLowerCase().includes(q)
+      ),
+    })).filter((group) => group.items.length > 0);
+  }, [searchQuery]);
+
+  const activeNavItem =
+    ALL_NAV_ITEMS.find((item) => item.id === activeTab) ?? ALL_NAV_ITEMS[0];
+
+  const handleSelectTab = (tabId: SettingsTab, isMobile: boolean) => {
+    setActiveTab(tabId);
+    if (isMobile) {
+      setMobileDrawerOpen(false);
+    }
+    contentScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+  };
 
   const handleExport = async () => {
     const plainJson = serializeBackup({
@@ -268,37 +394,205 @@ export function SettingsModal({
     }
   };
 
+  const renderSettingsSidebar = (isMobile: boolean) => (
+    <div className="flex flex-col h-full bg-[#F0F4F9] dark:bg-[#1E1F20] text-[#1F1F1F] dark:text-[#E3E3E3] border-r border-[#DDE3EA] dark:border-[#2A2B2D] select-none">
+      {/* Top Bar inside Sidebar: Toggle icon + Back to app */}
+      <div className="px-3 pt-3 pb-2.5 flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            if (isMobile) {
+              setMobileDrawerOpen(false);
+            } else {
+              setDesktopSidebarOpen((prev) => !prev);
+            }
+          }}
+          aria-label={isMobile ? 'Close settings menu' : 'Collapse settings sidebar'}
+          title={isMobile ? 'Close menu' : 'Toggle sidebar'}
+          className="min-h-[42px] min-w-[42px] rounded-xl flex items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] transition-colors cursor-pointer shrink-0"
+        >
+          <PanelLeft className="w-5 h-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex-1 min-h-[42px] px-3 rounded-xl flex items-center gap-2 text-[15px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] transition-colors cursor-pointer whitespace-nowrap"
+        >
+          <ArrowLeft className="w-4 h-4 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
+          <span>Back to app</span>
+        </button>
+      </div>
+
+      {/* Compact Rounded Search Input */}
+      <div className="px-3 pb-3 shrink-0">
+        <div className="relative">
+          <Search
+            aria-hidden="true"
+            className="w-4 h-4 text-[#5F6368] dark:text-[#9AA0A6] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+          />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search"
+            aria-label="Search settings"
+            className="w-full h-10 pl-10 pr-8 rounded-full bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368] dark:placeholder:text-[#9AA0A6] focus:outline-none focus:border-[#4285F4]"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear settings search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Grouped Vertical Navigation Menu */}
+      <nav
+        aria-label="Settings sections"
+        className="flex-1 overflow-y-auto px-2.5 pb-5 space-y-5"
+      >
+        {filteredGroups.length === 0 ? (
+          <div className="px-3 py-6 text-center space-y-2">
+            <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6]">
+              No matching sections
+            </p>
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="text-[14px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
+            >
+              Clear search
+            </button>
+          </div>
+        ) : (
+          filteredGroups.map((group) => (
+            <div key={group.title} className="space-y-1">
+              <div className="px-3 pb-1 text-[13px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+                {group.title}
+              </div>
+              <ul className="space-y-0.5" role="list">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab(item.id, isMobile)}
+                        aria-current={active ? 'page' : undefined}
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 min-h-[44px] rounded-xl text-[15px] text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#D3E3FD] dark:bg-[#282A2C] text-[#041E49] dark:text-[#E3E3E3] font-medium'
+                            : 'text-[#5F6368] dark:text-[#C4C7C5] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]/65'
+                        }`}
+                      >
+                        <Icon className="w-[18px] h-[18px] shrink-0 opacity-85" />
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))
+        )}
+      </nav>
+    </div>
+  );
+
   return (
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center sm:p-4">
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
-          />
+        <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="settings-modal-title"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+          className="fixed inset-0 z-50 bg-white dark:bg-[#131314] text-[#1F1F1F] dark:text-[#E3E3E3] flex overflow-hidden"
+        >
+          {/* Desktop Persistent Left Vertical Settings Sidebar */}
+          {desktopSidebarOpen && (
+            <aside
+              aria-label="Settings navigation"
+              className="hidden md:block w-64 shrink-0 h-full"
+            >
+              {renderSettingsSidebar(false)}
+            </aside>
+          )}
 
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="settings-modal-title"
-            initial={{ opacity: 0, y: 18, scale: 0.985 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.985 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 w-full h-full sm:h-[min(90vh,860px)] sm:max-w-5xl sm:rounded-3xl bg-white dark:bg-[#1E1F20] border-0 sm:border border-[#DDE3EA] dark:border-[#333537] shadow-2xl flex flex-col overflow-hidden"
-          >
-            {/* Modal Top Header */}
-            <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-[#DDE3EA] dark:border-[#333537] shrink-0">
-              <h2
-                id="settings-modal-title"
-                className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]"
-              >
-                Settings
-              </h2>
-              <div className="flex items-center gap-2">
+          {/* Mobile Slide-Over Left Vertical Settings Drawer (~78% width) */}
+          <AnimatePresence>
+            {mobileDrawerOpen && (
+              <div className="fixed inset-0 z-40 md:hidden flex">
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16 }}
+                  onClick={() => setMobileDrawerOpen(false)}
+                  className="fixed inset-0 bg-black/55 backdrop-blur-[2px]"
+                />
+                <motion.aside
+                  aria-label="Mobile settings menu"
+                  initial={{ x: '-100%' }}
+                  animate={{ x: 0 }}
+                  exit={{ x: '-100%' }}
+                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  className="relative z-10 w-[78vw] max-w-[310px] h-full shadow-2xl"
+                >
+                  {renderSettingsSidebar(true)}
+                </motion.aside>
+              </div>
+            )}
+          </AnimatePresence>
+
+          {/* Right-Hand Scrollable Settings Content Pane */}
+          <div className="flex-1 flex flex-col min-w-0 h-full bg-white dark:bg-[#131314]">
+            {/* Clean Top Bar for Mobile Toggle, Collapsed Desktop Toggle & Install App */}
+            <header className="h-14 px-3 sm:px-6 border-b border-[#DDE3EA] dark:border-[#2A2B2D] flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                {/* Mobile sidebar drawer toggle */}
+                <button
+                  type="button"
+                  onClick={() => setMobileDrawerOpen(true)}
+                  aria-label="Open settings menu"
+                  title="Settings menu"
+                  className="md:hidden min-h-[42px] min-w-[42px] rounded-xl flex items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#F0F4F9] dark:hover:bg-[#282A2C] transition-colors cursor-pointer shrink-0"
+                >
+                  <PanelLeft className="w-5 h-5" />
+                </button>
+
+                {/* Desktop reopen sidebar toggle when collapsed */}
+                {!desktopSidebarOpen && (
+                  <button
+                    type="button"
+                    onClick={() => setDesktopSidebarOpen(true)}
+                    aria-label="Expand settings sidebar"
+                    title="Show settings sidebar"
+                    className="hidden md:flex min-h-[42px] min-w-[42px] rounded-xl items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#F0F4F9] dark:hover:bg-[#282A2C] transition-colors cursor-pointer shrink-0"
+                  >
+                    <PanelLeft className="w-5 h-5" />
+                  </button>
+                )}
+
+                <h2
+                  id="settings-modal-title"
+                  className="text-base sm:text-lg font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] truncate"
+                >
+                  {activeNavItem.label}
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
                 {!isInstalled && isInstallable && (
                   <button
                     type="button"
@@ -306,9 +600,9 @@ export function SettingsModal({
                       const ok = await install();
                       if (ok) onToast('success', 'Lumina installed on your device!');
                     }}
-                    className="h-8 px-3 rounded-full bg-[#1A73E8]/12 hover:bg-[#1A73E8]/20 border border-[#4285F4]/35 text-xs font-medium text-[#1A73E8] dark:text-[#8AB4F8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                    className="h-9 px-3.5 rounded-full bg-[#1A73E8]/12 hover:bg-[#1A73E8]/20 border border-[#4285F4]/35 text-[14px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                   >
-                    <Smartphone className="w-3.5 h-3.5" />
+                    <Smartphone className="w-4 h-4" />
                     <span>Install App</span>
                   </button>
                 )}
@@ -316,27 +610,33 @@ export function SettingsModal({
                   <button
                     type="button"
                     onClick={() => setShowIosInstallTip((prev) => !prev)}
-                    className="h-8 px-3 rounded-full bg-[#F0F4F9] dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                    className="h-9 px-3.5 rounded-full bg-[#F0F4F9] dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[14px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                   >
-                    <Smartphone className="w-3.5 h-3.5 text-[#4285F4]" />
+                    <Smartphone className="w-4 h-4 text-[#4285F4]" />
                     <span>Install App</span>
                   </button>
                 )}
+
+                {/* Quick Back to app button on mobile or when desktop rail is collapsed */}
                 <button
                   type="button"
                   onClick={onClose}
-                  aria-label="Close settings"
-                  className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#F0F4F9] dark:hover:bg-[#282A2C] transition-colors cursor-pointer"
+                  aria-label="Back to app"
+                  className={`${
+                    desktopSidebarOpen ? 'md:hidden' : 'inline-flex'
+                  } inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-[14px] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#F0F4F9] dark:hover:bg-[#282A2C] transition-colors cursor-pointer whitespace-nowrap`}
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-4.5 h-4.5" />
+                  <span className="hidden sm:inline">Back to app</span>
                 </button>
               </div>
-            </div>
+            </header>
 
             {showIosInstallTip && !isInstalled && (
-              <div className="px-5 py-2.5 bg-[#1A73E8]/10 border-b border-[#4285F4]/25 flex items-center justify-between gap-3 text-xs text-[#1F1F1F] dark:text-[#E3E3E3]">
+              <div className="px-4 sm:px-6 py-3 bg-[#1A73E8]/10 border-b border-[#4285F4]/25 flex items-center justify-between gap-3 text-[14px] sm:text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3]">
                 <span>
-                  On iOS Safari, tap <strong>Share</strong> then <strong>Add to Home Screen</strong> to install Lumina.
+                  On iOS Safari, tap <strong>Share</strong> then{' '}
+                  <strong>Add to Home Screen</strong> to install Lumina.
                 </span>
                 <button
                   type="button"
@@ -348,41 +648,11 @@ export function SettingsModal({
               </div>
             )}
 
-            {/* Body: Left Hermes Rail + Right Content Area */}
-            <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
-              <nav
-                aria-label="Settings sections"
-                className="md:w-60 shrink-0 border-b md:border-b-0 md:border-r border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/60 dark:bg-[#131314]/50 p-2 md:p-3 flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto"
-              >
-                {NAV_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeTab === item.id;
-                  return (
-                    <div key={item.id} className="shrink-0">
-                      {item.group && (
-                        <div className="hidden md:block px-3 pt-2 pb-1 text-[11px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
-                          {item.group}
-                        </div>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab(item.id)}
-                        aria-current={active ? 'page' : undefined}
-                        className={`w-full flex items-center gap-2.5 h-9 px-3 rounded-xl text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[#D3E3FD] dark:bg-[#282A2C] text-[#041E49] dark:text-[#E3E3E3]'
-                            : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#1E1F20]'
-                        }`}
-                      >
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span>{item.label}</span>
-                      </button>
-                    </div>
-                  );
-                })}
-              </nav>
-
-              <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+            <div
+              ref={contentScrollRef}
+              className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 sm:py-8"
+            >
+              <div className="max-w-3xl mx-auto">
                 {activeTab === 'endpoints' && (
                   <CustomEndpointsPanel
                     endpoints={endpoints}
@@ -472,37 +742,37 @@ export function SettingsModal({
                 )}
 
                 {activeTab === 'agent' && (
-                  <div className="space-y-6 max-w-2xl">
+                  <div className="space-y-6">
                     <div>
-                      <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
-                        Agent Mode — Optimizer & Autonomous Loop
+                      <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                        Agent Mode — Optimizer &amp; Autonomous Loop
                       </h3>
-                      <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+                      <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                         Choose between fast 2-step Prompt Optimization or a multi-step Plan → Execute → Synthesize Autonomous Agent Loop.
                       </p>
                     </div>
 
                     {/* Agent Mode Strategy */}
-                    <div className="space-y-2">
-                      <span className="block text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+                    <div className="space-y-2.5">
+                      <span className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
                         Agent Strategy
                       </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <button
                           type="button"
                           onClick={() =>
                             onUpdateAgentSettings({ ...agentSettings, mode: 'prompt-optimizer' })
                           }
-                          className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                          className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
                             agentSettings.mode === 'prompt-optimizer'
                               ? 'border-[#9B72CB] bg-[#9B72CB]/10'
-                              : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50'
+                              : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70'
                           }`}
                         >
-                          <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                          <div className="text-[15px] sm:text-[15.5px] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                             Prompt Optimizer
                           </div>
-                          <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-1">
+                          <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                             Rewrites raw prompts concisely, then streams the final answer immediately.
                           </p>
                         </button>
@@ -512,16 +782,16 @@ export function SettingsModal({
                           onClick={() =>
                             onUpdateAgentSettings({ ...agentSettings, mode: 'autonomous-loop' })
                           }
-                          className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                          className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
                             agentSettings.mode === 'autonomous-loop'
                               ? 'border-[#9B72CB] bg-[#9B72CB]/10'
-                              : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50'
+                              : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70'
                           }`}
                         >
-                          <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                          <div className="text-[15px] sm:text-[15.5px] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                             Autonomous Loop
                           </div>
-                          <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-1">
+                          <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                             Plans 2–4 sequential steps, executes each against your Custom Endpoint, and synthesizes the final reply.
                           </p>
                         </button>
@@ -529,26 +799,26 @@ export function SettingsModal({
                     </div>
 
                     {/* Execution Mode Selector */}
-                    <div className="space-y-2">
-                      <span className="block text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+                    <div className="space-y-2.5">
+                      <span className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
                         Prompt Optimizer Execution Mode
                       </span>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <button
                           type="button"
                           onClick={() =>
                             onUpdateAgentSettings({ ...agentSettings, executionMode: 'auto-send' })
                           }
-                          className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                          className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
                             agentSettings.executionMode === 'auto-send'
                               ? 'border-[#4285F4] bg-[#4285F4]/10'
-                              : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50'
+                              : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70'
                           }`}
                         >
-                          <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                          <div className="text-[15px] sm:text-[15.5px] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                             Auto-Send
                           </div>
-                          <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-1">
+                          <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                             Automatically redesigns and dispatches the prompt immediately.
                           </p>
                         </button>
@@ -561,16 +831,16 @@ export function SettingsModal({
                               executionMode: 'preview-edit',
                             })
                           }
-                          className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                          className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
                             agentSettings.executionMode === 'preview-edit'
                               ? 'border-[#4285F4] bg-[#4285F4]/10'
-                              : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50'
+                              : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70'
                           }`}
                         >
-                          <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
-                            Preview & Edit
+                          <div className="text-[15px] sm:text-[15.5px] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                            Preview &amp; Edit
                           </div>
-                          <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-1">
+                          <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                             Shows the redesigned prompt above the composer so you can Send, Edit, or Use Original.
                           </p>
                         </button>
@@ -578,11 +848,11 @@ export function SettingsModal({
                     </div>
 
                     {/* System Instructions Editor */}
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <label
                           htmlFor="agent-system-prompt"
-                          className="text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6]"
+                          className="text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6]"
                         >
                           Optimizer System Instructions
                         </label>
@@ -595,38 +865,38 @@ export function SettingsModal({
                             });
                             onToast('info', 'Restored default Agent Mode instructions.');
                           }}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
+                          className="inline-flex items-center gap-1.5 text-[14px] sm:text-[15px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
                         >
-                          <RotateCcw className="w-3 h-3" />
+                          <RotateCcw className="w-4 h-4" />
                           <span>Reset to Default</span>
                         </button>
                       </div>
                       <textarea
                         id="agent-system-prompt"
-                        rows={4}
+                        rows={5}
                         value={agentSettings.systemPrompt}
                         onChange={(e) =>
                           onUpdateAgentSettings({ ...agentSettings, systemPrompt: e.target.value })
                         }
-                        className="w-full p-3.5 rounded-2xl bg-[#F0F4F9]/60 dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-xs sm:text-sm font-mono text-[#1F1F1F] dark:text-[#E3E3E3] leading-relaxed focus:outline-none focus:border-[#4285F4]"
+                        className="w-full p-4 rounded-2xl bg-[#F0F4F9]/60 dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] leading-relaxed focus:outline-none focus:border-[#4285F4]"
                       />
                     </div>
                   </div>
                 )}
 
                 {activeTab === 'appearance' && (
-                  <div className="space-y-6 max-w-xl">
+                  <div className="space-y-6">
                     <div>
-                      <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                      <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                         Appearance
                       </h3>
-                      <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+                      <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                         Customize theme contrast and chat message density.
                       </p>
                     </div>
 
-                    <div className="space-y-2">
-                      <span className="block text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6]">
+                    <div className="space-y-2.5">
+                      <span className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
                         Theme
                       </span>
                       <div className="grid grid-cols-2 gap-3">
@@ -637,15 +907,15 @@ export function SettingsModal({
                           className={`flex items-center gap-3 p-4 rounded-2xl border transition-all cursor-pointer ${
                             appearance.theme === 'dark'
                               ? 'border-[#4285F4] bg-[#4285F4]/10'
-                              : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50 hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
+                              : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
                           }`}
                         >
-                          <Moon className="w-4 h-4 text-[#8AB4F8]" />
+                          <Moon className="w-5 h-5 text-[#8AB4F8] shrink-0" />
                           <div className="text-left">
-                            <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                            <div className="text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                               Dark
                             </div>
-                            <div className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6]">
+                            <div className="text-[14px] text-[#5F6368] dark:text-[#9AA0A6]">
                               #131314 canvas
                             </div>
                           </div>
@@ -658,15 +928,15 @@ export function SettingsModal({
                           className={`flex items-center gap-3 p-4 rounded-2xl border transition-all cursor-pointer ${
                             appearance.theme === 'light'
                               ? 'border-[#4285F4] bg-[#4285F4]/10'
-                              : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50 hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
+                              : 'border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
                           }`}
                         >
-                          <Sun className="w-4 h-4 text-amber-500" />
+                          <Sun className="w-5 h-5 text-amber-500 shrink-0" />
                           <div className="text-left">
-                            <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                            <div className="text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                               Light
                             </div>
-                            <div className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6]">
+                            <div className="text-[14px] text-[#5F6368] dark:text-[#9AA0A6]">
                               Clean daylight
                             </div>
                           </div>
@@ -674,12 +944,12 @@ export function SettingsModal({
                       </div>
                     </div>
 
-                    <label className="flex items-center justify-between gap-4 p-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50 cursor-pointer">
+                    <label className="flex items-center justify-between gap-4 p-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 cursor-pointer">
                       <div>
-                        <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                        <div className="text-[15px] sm:text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                           Compact Mode
                         </div>
-                        <div className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+                        <div className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
                           Tighter vertical spacing between messages to fit more on screen.
                         </div>
                       </div>
@@ -689,33 +959,33 @@ export function SettingsModal({
                         onChange={(e) =>
                           onUpdateAppearance({ ...appearance, compactMode: e.target.checked })
                         }
-                        className="w-4 h-4 accent-[#1A73E8] cursor-pointer"
+                        className="w-5 h-5 accent-[#1A73E8] cursor-pointer shrink-0"
                       />
                     </label>
                   </div>
                 )}
 
                 {activeTab === 'data' && (
-                  <div className="space-y-6 max-w-xl">
+                  <div className="space-y-6">
                     <div>
-                      <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
-                        Data & Encrypted Backup
+                      <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                        Data &amp; Encrypted Backup
                       </h3>
-                      <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+                      <p className="text-[15px] sm:text-[15.5px] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
                         Export or import endpoints, folders, memories, personas, and chats. Add an optional password to encrypt your backup with AES-GCM (Web Crypto API).
                       </p>
                     </div>
 
-                    <div className="p-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#131314]/50 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5F6368] dark:text-[#9AA0A6] font-mono tabular-nums">
+                    <div className="p-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 flex flex-wrap items-center justify-between gap-3 text-[15px] text-[#5F6368] dark:text-[#9AA0A6] font-mono tabular-nums">
                       <span>Endpoints: {endpoints.length}</span>
                       <span>Chats: {chats.length}</span>
                       <span>Memories: {memories.length}</span>
                     </div>
 
-                    <div className="space-y-2.5">
+                    <div className="space-y-2">
                       <label
                         htmlFor="backup-enc-password"
-                        className="block text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6]"
+                        className="block text-[15px] sm:text-[15.5px] font-medium text-[#5F6368] dark:text-[#9AA0A6]"
                       >
                         Optional Export Encryption Password (AES-GCM 256-bit)
                       </label>
@@ -725,7 +995,7 @@ export function SettingsModal({
                         value={backupPassword}
                         onChange={(e) => setBackupPassword(e.target.value)}
                         placeholder="Leave blank for plain JSON, or enter a password to encrypt"
-                        className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
+                        className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[15px] sm:text-[15.5px] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
                       />
                     </div>
 
@@ -733,16 +1003,20 @@ export function SettingsModal({
                       <button
                         type="button"
                         onClick={() => void handleExport()}
-                        className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
+                        className="h-11 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[15px] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
                       >
-                        {backupPassword.trim() ? <Lock className="w-4 h-4" /> : <Download className="w-4 h-4" />}
+                        {backupPassword.trim() ? (
+                          <Lock className="w-4 h-4" />
+                        ) : (
+                          <Download className="w-4 h-4" />
+                        )}
                         <span>{backupPassword.trim() ? 'Export Encrypted' : 'Export JSON'}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="h-10 px-4 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-2 transition-colors cursor-pointer"
+                        className="h-11 px-5 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[15px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-2 transition-colors cursor-pointer"
                       >
                         <Upload className="w-4 h-4" />
                         <span>Import Backup</span>
@@ -759,43 +1033,43 @@ export function SettingsModal({
                     {pendingEncryptedImport && (
                       <form
                         onSubmit={handleDecryptAndImport}
-                        className="p-4 rounded-2xl border border-[#4285F4]/40 bg-[#4285F4]/10 space-y-2.5"
+                        className="p-4 rounded-2xl border border-[#4285F4]/40 bg-[#4285F4]/10 space-y-3"
                       >
-                        <div className="text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                        <div className="text-[15px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                           Enter password to decrypt imported backup
                         </div>
-                        <div className="flex gap-2">
+                        <div className="flex flex-col sm:flex-row gap-2.5">
                           <input
                             type="password"
                             value={decryptPassword}
                             onChange={(e) => setDecryptPassword(e.target.value)}
                             placeholder="Backup decryption password"
                             autoFocus
-                            className="flex-1 h-9 px-3 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+                            className="flex-1 h-11 px-3.5 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[15px] text-[#1F1F1F] dark:text-[#E3E3E3]"
                           />
                           <button
                             type="submit"
-                            className="h-9 px-3.5 rounded-xl bg-[#1A73E8] text-white text-xs font-medium cursor-pointer"
+                            className="h-11 px-4 rounded-xl bg-[#1A73E8] text-white text-[15px] font-medium cursor-pointer whitespace-nowrap"
                           >
-                            Decrypt & Import
+                            Decrypt &amp; Import
                           </button>
                         </div>
                       </form>
                     )}
 
                     {/* Clear History with inline confirmation */}
-                    <div className="pt-4 border-t border-[#DDE3EA] dark:border-[#333537] space-y-3">
+                    <div className="pt-5 border-t border-[#DDE3EA] dark:border-[#333537] space-y-3">
                       <div>
-                        <div className="text-sm font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                        <div className="text-[15.5px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                           Clear Chat History
                         </div>
-                        <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+                        <p className="text-[15px] text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
                           Removes all saved conversations while keeping your custom endpoints and memories intact.
                         </p>
                       </div>
 
                       {confirmClear ? (
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2.5">
                           <button
                             type="button"
                             onClick={() => {
@@ -803,14 +1077,14 @@ export function SettingsModal({
                               setConfirmClear(false);
                               onToast('success', 'Cleared all chat history.');
                             }}
-                            className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium cursor-pointer"
+                            className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[15px] font-medium cursor-pointer"
                           >
                             Confirm Clear ({chats.length} chats)
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmClear(false)}
-                            className="h-9 px-3.5 rounded-xl bg-[#F0F4F9] dark:bg-[#282A2C] text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer"
+                            className="h-10 px-4 rounded-xl bg-[#F0F4F9] dark:bg-[#282A2C] text-[15px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -820,7 +1094,7 @@ export function SettingsModal({
                           type="button"
                           onClick={() => setConfirmClear(true)}
                           disabled={chats.length === 0}
-                          className="h-10 px-4 rounded-xl border border-rose-500/35 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-sm font-medium inline-flex items-center gap-2 disabled:opacity-40 transition-colors cursor-pointer"
+                          className="h-11 px-5 rounded-xl border border-rose-500/35 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-[15px] font-medium inline-flex items-center gap-2 disabled:opacity-40 transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                           <span>Clear History</span>
@@ -831,8 +1105,8 @@ export function SettingsModal({
                 )}
               </div>
             </div>
-          </motion.div>
-        </div>
+          </div>
+        </motion.div>
       )}
     </AnimatePresence>
   );
