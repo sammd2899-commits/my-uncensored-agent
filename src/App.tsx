@@ -38,6 +38,7 @@ import {
   loadSupabaseConfig,
   loadToolSettings,
   mergeWithBuiltinPersonas,
+  resolveAgentSystemPrompt,
   saveActiveChatId,
   saveActivePersonaId,
   saveAgentSettings,
@@ -219,7 +220,12 @@ export default function App() {
         machiavelliLoadedRef.current = true;
       }
       if (d.slashCommands && d.slashCommands.length > 0) setSlashCommands(d.slashCommands);
-      if (d.agentSettings) setAgentSettings(d.agentSettings);
+      if (d.agentSettings) {
+        setAgentSettings({
+          ...d.agentSettings,
+          systemPrompt: resolveAgentSystemPrompt(d.agentSettings.systemPrompt),
+        });
+      }
       if (d.appearance) setAppearance(d.appearance);
       if (d.toolSettings) setToolSettings(d.toolSettings);
       if (d.securitySettings) setSecuritySettings(d.securitySettings);
@@ -1674,7 +1680,10 @@ export default function App() {
       setPersonas(mergeWithBuiltinPersonas(data.personas, { preservePrivatePrompt: false }));
     }
     if (data.slashCommands) setSlashCommands(data.slashCommands);
-    setAgentSettings(data.agentSettings);
+    setAgentSettings({
+      ...data.agentSettings,
+      systemPrompt: resolveAgentSystemPrompt(data.agentSettings.systemPrompt),
+    });
     setAppearance(data.appearance);
     if (data.toolSettings) setToolSettings(data.toolSettings);
     setActiveChatId(data.chats[0]?.id ?? null);

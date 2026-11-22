@@ -38,7 +38,13 @@ export const DEFAULT_AGENT_SYSTEM_PROMPT =
 
 export function resolveAgentSystemPrompt(prompt?: string): string {
   const trimmed = (prompt || '').trim();
-  if (!trimmed || LEGACY_AGENT_SYSTEM_PROMPTS.has(trimmed)) {
+  if (
+    !trimmed ||
+    LEGACY_AGENT_SYSTEM_PROMPTS.has(trimmed) ||
+    (trimmed.startsWith("Rewrite the user's message into a ") &&
+      trimmed.endsWith('no explanation.') &&
+      !trimmed.includes('NEVER insert bracketed placeholders'))
+  ) {
     return DEFAULT_AGENT_SYSTEM_PROMPT;
   }
   return prompt as string;
