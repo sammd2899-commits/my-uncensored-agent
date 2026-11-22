@@ -5,12 +5,16 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Image as ImageIcon,
   Info,
+  MessageSquare,
   Play,
   SlidersHorizontal,
   Terminal,
   X,
 } from 'lucide-react';
+
+type GuideTab = 'chat' | 'image';
 
 interface KaggleSetupGuideModalProps {
   open: boolean;
@@ -140,6 +144,161 @@ try:
 except KeyboardInterrupt:
     print("\\nKeep-alive stopped manually. (Server & Ngrok URL are still running until you stop the Kaggle session.)", flush=True)`;
 
+const KAGGLE_IMAGE_SETUP_SCRIPT = `import os, io, gc, time, base64, subprocess, threading, urllib.request
+from datetime import datetime
+
+# 1. Fast Hugging Face downloads on Kaggle's large root overlay
+os.environ["HF_HOME"] = "/kaggle/hf_cache"
+os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
+os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+
+# 2. Auto-install required packages if missing
+try:
+    import bitsandbytes, accelerate, uvicorn, fastapi
+    from pyngrok import ngrok, conf
+    from diffusers import QwenImage21Pipeline
+    from transformers import Qwen3VLForConditionalGeneration, BitsAndBytesConfig
+except ImportError:
+    print("Installing dependencies...")
+    subprocess.run([
+        "pip", "install", "-q", "--upgrade",
+        "git+https://github.com/huggingface/diffusers.git",
+        "transformers", "accelerate", "bitsandbytes", "hf_transfer",
+        "fastapi", "uvicorn", "pyngrok", "pillow", "pydantic",
+    ], check=True)
+    from pyngrok import ngrok, conf
+    from diffusers import QwenImage21Pipeline
+    from transformers import Qwen3VLForConditionalGeneration, BitsAndBytesConfig
+
+import torch, uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from kaggle_secrets import UserSecretsClient
+
+# 3. Clear any old pipeline and load BOTH encoder & pipe in aligned float16
+for var in ("pipe", "text_encoder"):
+    if var in globals():
+        del globals()[var]
+gc.collect()
+torch.cuda.empty_cache()
+
+print("Loading abliterated text encoder (8-bit, float16)...")
+bnb_config = BitsAndBytesConfig(load_in_8bit=True)
+text_encoder = Qwen3VLForConditionalGeneration.from_pretrained(
+    "pottokao/Qwen-Image-2.1-Text-Encoder-Heretic",
+    quantization_config=bnb_config,
+    torch_dtype=torch.float16,
+    device_map="balanced",
+)
+
+print("Loading Qwen-Image-2.1-Turbo (float16) across both T4 GPUs...")
+pipe = QwenImage21Pipeline.from_pretrained(
+    "Qwen/Qwen-Image-2.1-Turbo",
+    text_encoder=text_encoder,
+    torch_dtype=torch.float16,
+    device_map="balanced",
+)
+
+for fn_name in ("enable_vae_slicing", "enable_vae_tiling"):
+    if hasattr(pipe, fn_name):
+        try:
+            getattr(pipe, fn_name)()
+        except Exception:
+            pass
+print("Model is ready on both T4 GPUs!", flush=True)
+
+# 4. OpenAI-Compatible FastAPI Image Server
+MODEL_ID = "qwen-image-2.1-turbo"
+gen_lock = threading.Lock()
+
+app = FastAPI(title="Lumina Qwen-Image-2.1-Turbo Server")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"], allow_credentials=True,
+    allow_methods=["*"], allow_headers=["*"],
+)
+
+class ImageGenRequest(BaseModel):
+    prompt: str
+    model: str | None = MODEL_ID
+    size: str | None = "1024x1024"
+    n: int | None = 1
+    response_format: str | None = "b64_json"
+    num_inference_steps: int | None = 8
+    seed: int | None = None
+
+@app.get("/v1/health")
+def health():
+    return {"status": "ok", "model": MODEL_ID}
+
+@app.get("/v1/models")
+def list_models():
+    return {"object": "list", "data": [{"id": MODEL_ID, "object": "model"}]}
+
+@app.post("/v1/images/generations")
+def generate_image(req: ImageGenRequest):
+    if not req.prompt or not req.prompt.strip():
+        raise HTTPException(status_code=400, detail="Prompt cannot be empty.")
+    try:
+        w, h = [int(x) for x in (req.size or "1024x1024").lower().split("x")]
+        w = max(512, min(1344, (w // 16) * 16))
+        h = max(512, min(1344, (h // 16) * 16))
+    except Exception:
+        w, h = 1024, 1024
+
+    steps = max(4, min(20, req.num_inference_steps or 8))
+    generator = torch.Generator(device="cuda:0").manual_seed(req.seed) if req.seed is not None else None
+
+    with gen_lock:
+        t0 = time.time()
+        try:
+            with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.float16):
+                kwargs = dict(prompt=req.prompt.strip(), width=w, height=h, num_inference_steps=steps)
+                if generator is not None:
+                    kwargs["generator"] = generator
+                image = pipe(**kwargs).images[0]
+
+            buf = io.BytesIO()
+            image.save(buf, format="PNG")
+            b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] Generated {w}x{h} in {time.time() - t0:.1f}s", flush=True)
+            return {"created": int(time.time()), "data": [{"b64_json": b64}]}
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Image generation failed: {e}")
+        finally:
+            gc.collect()
+            torch.cuda.empty_cache()
+
+# 5. Start Uvicorn & Ngrok Tunnel
+threading.Thread(
+    target=lambda: uvicorn.run(app, host="0.0.0.0", port=8002, log_level="warning"),
+    daemon=True,
+).start()
+time.sleep(2)
+
+ngrok.kill()
+conf.get_default().auth_token = UserSecretsClient().get_secret("NGROK_AUTHTOKEN")
+public_url = ngrok.connect(8002, "http").public_url.replace("http://", "https://")
+
+print("\\n" + "=" * 52, flush=True)
+print(f"Endpoint URL : {public_url}/v1", flush=True)
+print("API Mode     : Image Generation", flush=True)
+print(f"Model ID     : {MODEL_ID}", flush=True)
+print("Context      : Auto", flush=True)
+print("API Key      : lm-studio", flush=True)
+print("=" * 52, flush=True)
+
+# 6. Keep Kaggle alive for 2 hours
+KEEP_ALIVE_MINUTES = 120
+try:
+    for minute in range(1, KEEP_ALIVE_MINUTES + 1):
+        time.sleep(60)
+        if minute % 5 == 0:
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] Image Server OK | {KEEP_ALIVE_MINUTES - minute} min left", flush=True)
+except KeyboardInterrupt:
+    print("\\nKeep-alive stopped manually.", flush=True)`;
+
 async function copyToClipboard(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard && window.isSecureContext) {
@@ -168,6 +327,7 @@ async function copyToClipboard(text: string): Promise<boolean> {
 }
 
 export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalProps) {
+  const [activeTab, setActiveTab] = useState<GuideTab>('chat');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -229,27 +389,71 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
             onClick={(e) => e.stopPropagation()}
             className="w-full h-full sm:h-auto sm:max-h-[90vh] sm:max-w-2xl flex flex-col bg-[#1E1F20] text-[#E3E3E3] sm:rounded-2xl border-0 sm:border sm:border-[#333537] shadow-2xl overflow-hidden"
           >
-            {/* Sticky Modal Header */}
-            <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[#333537] bg-[#1E1F20] shrink-0">
-              <div className="min-w-0">
-                <h2
-                  id="kaggle-guide-title"
-                  className="text-base sm:text-lg font-semibold text-[#E3E3E3] leading-snug text-balance"
+            {/* Sticky Modal Header + Minimalist 2-Tab Switcher */}
+            <div className="border-b border-[#333537] bg-[#1E1F20] shrink-0">
+              <div className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-3.5 sm:pt-4 pb-3">
+                <div className="min-w-0">
+                  <h2
+                    id="kaggle-guide-title"
+                    className="text-base sm:text-lg font-semibold text-[#E3E3E3] leading-snug text-balance"
+                  >
+                    {activeTab === 'chat'
+                      ? 'Kaggle Free-Tier Setup Guide (Qwen 27B)'
+                      : 'Kaggle Free-Tier Setup Guide (Qwen-Image 2.1)'}
+                  </h2>
+                  <p className="text-xs text-[#9AA0A6] mt-0.5">
+                    {activeTab === 'chat'
+                      ? 'Run Qwen3.8-27B free on dual T4 GPUs and connect via Ngrok in 4 steps.'
+                      : 'Deploy Qwen-Image-2.1-Turbo free on dual T4 GPUs and connect via Ngrok in 4 steps.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close Kaggle Setup Guide"
+                  className="h-10 w-10 sm:h-9 sm:w-9 rounded-xl flex items-center justify-center text-[#9AA0A6] hover:text-[#E3E3E3] hover:bg-[#282A2C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors shrink-0 cursor-pointer"
                 >
-                  Kaggle Free-Tier Setup Guide (Qwen 27B)
-                </h2>
-                <p className="text-xs text-[#9AA0A6] mt-0.5">
-                  Run Qwen3.8-27B free on dual T4 GPUs and connect via Ngrok in 4 steps.
-                </p>
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close Kaggle Setup Guide"
-                className="h-10 w-10 sm:h-9 sm:w-9 rounded-xl flex items-center justify-center text-[#9AA0A6] hover:text-[#E3E3E3] hover:bg-[#282A2C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors shrink-0 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+
+              {/* Minimalist 2-Tab Switcher */}
+              <div className="px-4 sm:px-6 pb-3">
+                <div
+                  role="tablist"
+                  aria-label="Kaggle setup guide model type"
+                  className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#131314] border border-[#333537]"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'chat'}
+                    onClick={() => setActiveTab('chat')}
+                    className={`h-9 px-3 rounded-lg text-xs sm:text-[0.8125rem] font-medium inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap truncate cursor-pointer ${
+                      activeTab === 'chat'
+                        ? 'bg-[#282A2C] text-[#E3E3E3] border border-[#444746] shadow-xs'
+                        : 'text-[#9AA0A6] hover:text-[#E3E3E3]'
+                    }`}
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 shrink-0 text-[#8AB4F8]" aria-hidden="true" />
+                    <span className="truncate">Chat (Qwen 3.8 27B)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'image'}
+                    onClick={() => setActiveTab('image')}
+                    className={`h-9 px-3 rounded-lg text-xs sm:text-[0.8125rem] font-medium inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap truncate cursor-pointer ${
+                      activeTab === 'image'
+                        ? 'bg-[#282A2C] text-[#E3E3E3] border border-[#444746] shadow-xs'
+                        : 'text-[#9AA0A6] hover:text-[#E3E3E3]'
+                    }`}
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 shrink-0 text-purple-300" aria-hidden="true" />
+                    <span className="truncate">Image (Qwen-Image 2.1)</span>
+                  </button>
+                </div>
+              </div>
             </div>
 
             {/* Scrollable Body */}
@@ -275,6 +479,9 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                   <ExternalLink className="w-3.5 h-3.5 text-[#8AB4F8]" aria-hidden="true" />
                 </a>
               </div>
+
+              {activeTab === 'chat' ? (
+                <>
 
               {/* Step 1: Create & Configure Notebook on Kaggle */}
               <section className="rounded-2xl border border-[#333537] bg-[#1E1F20] p-4 sm:p-5 space-y-3.5">
@@ -638,6 +845,370 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                   </div>
                 </div>
               </section>
+                </>
+              ) : (
+                <>
+                  {/* IMAGE TAB — Step 1: Create & Configure Kaggle Notebook */}
+                  <section className="rounded-2xl border border-[#333537] bg-[#1E1F20] p-4 sm:p-5 space-y-3.5">
+                    <div className="flex items-start gap-3">
+                      <span className="w-7 h-7 rounded-lg bg-[#4285F4]/15 border border-[#4285F4]/35 text-[#8AB4F8] text-xs font-semibold tabular-nums flex items-center justify-center shrink-0 mt-0.5">
+                        1
+                      </span>
+                      <div className="min-w-0 space-y-1">
+                        <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
+                          Create &amp; Configure Kaggle Notebook
+                        </h3>
+                        <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
+                          Sign in to{' '}
+                          <a
+                            href="https://www.kaggle.com/"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#8AB4F8] hover:underline"
+                          >
+                            Kaggle
+                          </a>{' '}
+                          and click <strong className="text-[#E3E3E3] font-medium">Create → New Notebook</strong>.
+                          Open the right-hand <strong className="text-[#E3E3E3] font-medium">Notebook Options</strong> panel and set:
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Mini Visual Card: Kaggle Notebook Options */}
+                    <div
+                      aria-label="Kaggle Notebook Options panel preview for Image Generation"
+                      className="rounded-xl border border-[#333537] bg-[#131314] p-3.5 space-y-3"
+                    >
+                      <div className="flex items-center justify-between border-b border-[#333537]/80 pb-2">
+                        <div className="inline-flex items-center gap-2 text-xs font-medium text-[#E3E3E3]">
+                          <SlidersHorizontal className="w-3.5 h-3.5 text-[#9AA0A6]" aria-hidden="true" />
+                          <span>Notebook Options</span>
+                        </div>
+                        <span className="text-[0.6875rem] text-[#9AA0A6]">Right sidebar</span>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#4285F4]/10 border border-[#4285F4]/40 px-3 py-2">
+                          <div>
+                            <div className="text-xs font-medium text-[#E3E3E3]">Accelerator</div>
+                            <div className="text-[0.6875rem] text-[#9AA0A6]">
+                              Balances Qwen-Image-2.1-Turbo + 8-bit encoder across 2×16 GB VRAM
+                            </div>
+                          </div>
+                          <div className="inline-flex items-center gap-2 rounded-md bg-[#1E1F20] border border-[#4285F4]/50 px-2.5 py-1 text-xs font-mono text-[#8AB4F8]">
+                            <span>GPU T4 x2</span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 rounded-lg bg-[#1E1F20]/70 border border-[#333537] px-3 py-2">
+                          <div className="text-xs font-medium text-[#E3E3E3]">Internet</div>
+                          <div className="inline-flex items-center gap-2">
+                            <span className="text-[0.6875rem] font-medium text-emerald-400">ON</span>
+                            <span
+                              aria-hidden="true"
+                              className="w-8 h-4.5 rounded-full bg-emerald-500 p-0.5 flex items-center justify-end"
+                            >
+                              <span className="w-3.5 h-3.5 rounded-full bg-white shadow-xs" />
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 rounded-lg bg-[#1E1F20]/40 border border-[#333537]/70 px-3 py-2">
+                          <div className="text-xs font-medium text-[#9AA0A6]">Persistence</div>
+                          <span className="text-xs font-mono text-[#9AA0A6]">Off</span>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* IMAGE TAB — Step 2: Add Ngrok Secret */}
+                  <section className="rounded-2xl border border-[#333537] bg-[#1E1F20] p-4 sm:p-5 space-y-3.5">
+                    <div className="flex items-start gap-3">
+                      <span className="w-7 h-7 rounded-lg bg-[#4285F4]/15 border border-[#4285F4]/35 text-[#8AB4F8] text-xs font-semibold tabular-nums flex items-center justify-center shrink-0 mt-0.5">
+                        2
+                      </span>
+                      <div className="min-w-0 space-y-1">
+                        <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
+                          Add Ngrok Secret
+                        </h3>
+                        <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
+                          In Kaggle&apos;s top menu bar, click{' '}
+                          <strong className="text-[#E3E3E3] font-medium">Add-ons → Secrets → Add Secret</strong>.
+                          Set the label below, paste your{' '}
+                          <a
+                            href="https://dashboard.ngrok.com/get-started/your-authtoken"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#8AB4F8] hover:underline"
+                          >
+                            Ngrok Authtoken
+                          </a>
+                          , save it, and check the box to attach it.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div
+                      aria-label="Kaggle Secrets dialog preview for Image Generation"
+                      className="rounded-xl border border-[#333537] bg-[#131314] p-3.5 space-y-3"
+                    >
+                      <div className="flex items-center gap-1.5 text-[0.6875rem] text-[#9AA0A6] border-b border-[#333537]/80 pb-2">
+                        <span className="text-[#E3E3E3] font-medium">Add-ons</span>
+                        <span aria-hidden="true">›</span>
+                        <span className="text-[#E3E3E3] font-medium">Secrets</span>
+                        <span aria-hidden="true">›</span>
+                        <span className="text-[#8AB4F8]">Add Secret</span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <div className="text-[0.6875rem] text-[#9AA0A6]">Label</div>
+                          <div className="flex items-center justify-between gap-2 h-9 px-2.5 rounded-lg bg-[#1E1F20] border border-[#4285F4]/45">
+                            <code className="text-xs font-mono text-[#E3E3E3] truncate">
+                              NGROK_AUTHTOKEN
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy('imgSecretLabel', 'NGROK_AUTHTOKEN')}
+                              aria-label="Copy NGROK_AUTHTOKEN label"
+                              className="h-7 px-2 rounded-md bg-[#282A2C] hover:bg-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
+                            >
+                              {copiedKey === 'imgSecretLabel' ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                  <span className="text-emerald-400">Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3 text-[#9AA0A6]" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="text-[0.6875rem] text-[#9AA0A6]">Value</div>
+                          <div className="flex items-center h-9 px-2.5 rounded-lg bg-[#1E1F20] border border-[#333537] text-xs font-mono text-[#9AA0A6] truncate">
+                            paste token from Ngrok link above
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-2 rounded-xl bg-[#131314] border border-[#333537] px-3 py-2.5 text-xs text-[#9AA0A6]">
+                      <Info className="w-3.5 h-3.5 text-[#8AB4F8] shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>
+                        Ngrok&apos;s free plan allows 1 active tunnel per account. If you run both Chat and Image notebooks at the same time, use a second Ngrok account&apos;s token here.
+                      </span>
+                    </div>
+                  </section>
+
+                  {/* IMAGE TAB — Step 3: Paste & Run the Single Self-Healing Master Script */}
+                  <section className="rounded-2xl border border-[#333537] bg-[#1E1F20] p-4 sm:p-5 space-y-3.5">
+                    <div className="flex items-start gap-3">
+                      <span className="w-7 h-7 rounded-lg bg-[#4285F4]/15 border border-[#4285F4]/35 text-[#8AB4F8] text-xs font-semibold tabular-nums flex items-center justify-center shrink-0 mt-0.5">
+                        3
+                      </span>
+                      <div className="min-w-0 space-y-1">
+                        <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
+                          Paste &amp; Run the Single Self-Healing Master Script
+                        </h3>
+                        <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
+                          Create <strong className="text-[#E3E3E3] font-medium">ONE code cell</strong>, paste this script,
+                          and click <strong className="text-[#E3E3E3] font-medium inline-flex items-center gap-1">Run <Play className="w-3 h-3 fill-current inline" aria-hidden="true" /></strong>.
+                          It installs dependencies, loads <code className="font-mono text-[#E3E3E3]">Qwen/Qwen-Image-2.1-Turbo</code> + <code className="font-mono text-[#E3E3E3]">pottokao/Qwen-Image-2.1-Text-Encoder-Heretic</code> across both T4 GPUs, launches an OpenAI-compatible FastAPI image server, and keeps Kaggle awake for 2 hours.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[#333537] bg-[#131314] overflow-hidden">
+                      <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[#333537] bg-[#1A1B1C]">
+                        <div className="inline-flex items-center gap-2 text-xs text-[#9AA0A6]">
+                          <Terminal className="w-3.5 h-3.5 text-[#8AB4F8]" aria-hidden="true" />
+                          <span className="font-mono">kaggle_qwen_image_2_1.py</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy('imageScript', KAGGLE_IMAGE_SETUP_SCRIPT)}
+                          className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer ${
+                            copiedKey === 'imageScript'
+                              ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-400'
+                              : 'bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[#E3E3E3]'
+                          }`}
+                        >
+                          {copiedKey === 'imageScript' ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Copied ✓</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy Script</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <pre className="p-3.5 text-[0.71875rem] leading-relaxed font-mono text-[#E3E3E3] overflow-x-auto max-h-72 overflow-y-auto select-all">
+                        <code>{KAGGLE_IMAGE_SETUP_SCRIPT}</code>
+                      </pre>
+                    </div>
+                  </section>
+
+                  {/* IMAGE TAB — Step 4: Copy Credentials into Lumina */}
+                  <section className="rounded-2xl border border-[#333537] bg-[#1E1F20] p-4 sm:p-5 space-y-3.5">
+                    <div className="flex items-start gap-3">
+                      <span className="w-7 h-7 rounded-lg bg-[#4285F4]/15 border border-[#4285F4]/35 text-[#8AB4F8] text-xs font-semibold tabular-nums flex items-center justify-center shrink-0 mt-0.5">
+                        4
+                      </span>
+                      <div className="min-w-0 space-y-1">
+                        <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
+                          Copy Credentials into Lumina
+                        </h3>
+                        <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
+                          Once Kaggle prints your connection block, click <strong className="text-[#E3E3E3] font-medium">Add Endpoint</strong> in Custom Endpoints and enter these values:
+                        </p>
+                      </div>
+                    </div>
+
+                    <div
+                      aria-label="Expected Kaggle Image Generation output preview"
+                      className="rounded-xl border border-[#333537] bg-[#131314] divide-y divide-[#333537]/80 overflow-hidden"
+                    >
+                      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                        <div className="min-w-0">
+                          <div className="text-[0.6875rem] text-[#9AA0A6]">Endpoint URL</div>
+                          <div className="text-xs font-mono text-[#8AB4F8] truncate mt-0.5">
+                            https://xxxx.ngrok-free.app/v1
+                          </div>
+                        </div>
+                        <span className="text-[0.6875rem] text-[#9AA0A6] whitespace-nowrap shrink-0">
+                          Printed by Kaggle
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                        <div className="min-w-0">
+                          <div className="text-[0.6875rem] text-[#9AA0A6]">API Mode</div>
+                          <div className="text-xs font-mono text-purple-300 truncate mt-0.5">
+                            Image Generation
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy('imgApiMode', 'Image Generation')}
+                          aria-label="Copy API Mode Image Generation"
+                          className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
+                        >
+                          {copiedKey === 'imgApiMode' ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-400" />
+                              <span className="text-emerald-400">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3 text-[#9AA0A6]" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                        <div className="min-w-0">
+                          <div className="text-[0.6875rem] text-[#9AA0A6]">Model ID</div>
+                          <div className="text-xs font-mono text-[#E3E3E3] truncate mt-0.5">
+                            qwen-image-2.1-turbo
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy('imgModelId', 'qwen-image-2.1-turbo')}
+                          aria-label="Copy Model ID qwen-image-2.1-turbo"
+                          className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
+                        >
+                          {copiedKey === 'imgModelId' ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-400" />
+                              <span className="text-emerald-400">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3 text-[#9AA0A6]" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[#333537]/80">
+                        <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                          <div className="min-w-0">
+                            <div className="text-[0.6875rem] text-[#9AA0A6]">Context</div>
+                            <div className="text-xs font-mono text-[#E3E3E3] truncate mt-0.5">
+                              Auto
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy('imgContext', 'Auto')}
+                            aria-label="Copy Context Auto"
+                            className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
+                          >
+                            {copiedKey === 'imgContext' ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-400" />
+                                <span className="text-emerald-400">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3 text-[#9AA0A6]" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                          <div className="min-w-0">
+                            <div className="text-[0.6875rem] text-[#9AA0A6]">API Key</div>
+                            <div className="text-xs font-mono text-[#E3E3E3] truncate mt-0.5">
+                              lm-studio
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy('imgApiKey', 'lm-studio')}
+                            aria-label="Copy API Key lm-studio"
+                            className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
+                          >
+                            {copiedKey === 'imgApiKey' ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-400" />
+                                <span className="text-emerald-400">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3 text-[#9AA0A6]" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-2 rounded-xl bg-[#131314] border border-[#333537] px-3 py-2.5 text-xs text-[#9AA0A6]">
+                      <Info className="w-3.5 h-3.5 text-[#8AB4F8] shrink-0 mt-0.5" aria-hidden="true" />
+                      <span>
+                        Uncheck <strong className="text-[#E3E3E3] font-medium">&apos;Use for new chats&apos;</strong> if you want your text model to remain the default, then click <strong className="text-[#E3E3E3] font-medium">Test → Save</strong>.
+                      </span>
+                    </div>
+                  </section>
+                </>
+              )}
             </div>
           </motion.div>
         </motion.div>
