@@ -411,5 +411,108 @@ test('personas remove Study Tutor & Ultra-Concise, include Machiavelli with blan
   assert.equal(exported.includes('RUNTIME_ONLY_PROMPT'), false);
 });
 
+test('multiUserUtils validates share UUID paths, marketplace limits, feedback limits, and usage stats', async () => {
+  const {
+    EMPTY_USAGE_STATS,
+    FEEDBACK_MAX_CHARS,
+    MARKETPLACE_LIMITS,
+    computeUsageSummary,
+    extractShareIdFromPath,
+    isValidUuid,
+    recordUsageSample,
+    validateFeedbackInput,
+    validateMarketplacePersonaInput,
+  } = await import('./multiUserUtils');
+
+  const validUuid = '550e8400-e29b-41d4-a716-446655440000';
+  assert.equal(isValidUuid(validUuid), true);
+  assert.equal(isValidUuid('not-a-uuid'), false);
+  assert.equal(extractShareIdFromPath(`/share/${validUuid}`), validUuid);
+  assert.equal(extractShareIdFromPath(`/share/${validUuid}/`), validUuid);
+  assert.equal(extractShareIdFromPath('/share/invalid-id'), null);
+  assert.equal(extractShareIdFromPath('/share/../../../etc/passwd'), null);
+  assert.equal(extractShareIdFromPath('/'), null);
+
+  assert.equal(
+    validateMarketplacePersonaInput({
+      name: 'Valid Name',
+      shortDescription: 'Concise description',
+      systemPrompt: 'Act as a sharp assistant.',
+      category: 'Coding',
+      currentUserPublishedCount: 4,
+    }).ok,
+    true
+  );
+  assert.equal(
+    validateMarketplacePersonaInput({
+      name: 'x'.repeat(MARKETPLACE_LIMITS.MAX_NAME_CHARS + 1),
+      shortDescription: 'ok',
+      systemPrompt: 'ok',
+      category: 'Coding',
+      currentUserPublishedCount: 0,
+    }).ok,
+    false
+  );
+  assert.equal(
+    validateMarketplacePersonaInput({
+      name: 'ok',
+      shortDescription: 'x'.repeat(MARKETPLACE_LIMITS.MAX_DESCRIPTION_CHARS + 1),
+      systemPrompt: 'ok',
+      category: 'Coding',
+      currentUserPublishedCount: 0,
+    }).ok,
+    false
+  );
+  assert.equal(
+    validateMarketplacePersonaInput({
+      name: 'ok',
+      shortDescription: 'ok',
+      systemPrompt: 'x'.repeat(MARKETPLACE_LIMITS.MAX_PROMPT_CHARS + 1),
+      category: 'Coding',
+      currentUserPublishedCount: 0,
+    }).ok,
+    false
+  );
+  assert.equal(
+    validateMarketplacePersonaInput({
+      name: 'ok',
+      shortDescription: 'ok',
+      systemPrompt: 'ok',
+      category: 'Coding',
+      currentUserPublishedCount: MARKETPLACE_LIMITS.MAX_PER_USER,
+    }).ok,
+    false
+  );
+
+  assert.equal(
+    validateFeedbackInput({ category: 'Bug Report', message: 'Streaming stops on retry.' }).ok,
+    true
+  );
+  assert.equal(validateFeedbackInput({ category: 'Bug Report', message: '   ' }).ok, false);
+  assert.equal(
+    validateFeedbackInput({ category: 'General', message: 'a'.repeat(FEEDBACK_MAX_CHARS + 1) }).ok,
+    false
+  );
+
+  let stats = recordUsageSample(EMPTY_USAGE_STATS, {
+    tokensAdded: 300,
+    tokensPerSecond: 40,
+    modelId: 'qwen-27b',
+    personaName: 'Coding Agent',
+  });
+  stats = recordUsageSample(stats, {
+    tokensAdded: 200,
+    tokensPerSecond: 60,
+    modelId: 'qwen-27b',
+    personaName: 'Coding Agent',
+  });
+  const summary = computeUsageSummary(stats);
+  assert.equal(stats.totalMessages, 2);
+  assert.equal(stats.totalTokens, 500);
+  assert.equal(summary.avgTokensPerSecond, 50);
+  assert.equal(summary.topModel, 'qwen-27b');
+  assert.equal(summary.topPersona, 'Coding Agent');
+});
+
 
 

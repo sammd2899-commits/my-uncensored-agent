@@ -1550,7 +1550,7 @@ export default function App() {
     });
   };
 
-  const handleRegenerate = async (assistantMessageId: string) => {
+  const handleRetryError = async (assistantMessageId: string) => {
     if (!activeChat || !activeEndpoint || streamingMessageId || isRedesigning) return;
     const idx = activeChat.messages.findIndex((m) => m.id === assistantMessageId);
     if (idx <= 0) return;
@@ -1982,16 +1982,6 @@ export default function App() {
     }
   };
 
-  const lastAssistantId = useMemo(() => {
-    if (!activeChat) return null;
-    for (let i = activeChat.messages.length - 1; i >= 0; i -= 1) {
-      if (activeChat.messages[i].role === 'assistant') {
-        return activeChat.messages[i].id;
-      }
-    }
-    return null;
-  }, [activeChat]);
-
   const isBusy = Boolean(streamingMessageId) || isRedesigning;
 
   // Public Read-Only Shared Chat View (/share/:shareId — zero login required)
@@ -2126,11 +2116,10 @@ export default function App() {
                   key={msg.id}
                   message={msg}
                   isStreaming={streamingMessageId === msg.id}
-                  isLastAssistant={msg.id === lastAssistantId}
                   compactMode={appearance.compactMode}
                   onCopy={handleCopyText}
                   onEditUserMessage={handleEditUserMessage}
-                  onRegenerate={handleRegenerate}
+                  onRetryError={handleRetryError}
                   onForkFromMessage={handleForkFromMessage}
                   onPreviewArtifact={setActiveArtifact}
                   onOpenQuickUrl={() => setQuickUrlOpen(true)}
@@ -2191,6 +2180,10 @@ export default function App() {
             onSelectPersona={handleSelectPersona}
             onCreatePersona={handleCreatePersona}
             onDeletePersona={handleDeletePersona}
+            onOpenMarketplace={() => {
+              setSettingsTab('marketplace');
+              setSettingsOpen(true);
+            }}
             slashCommands={slashCommands}
             estimatedTokens={estimatedTokens}
             contextWindow={contextWindow}
@@ -2225,6 +2218,13 @@ export default function App() {
         onToast={addToast}
       />
 
+      {/* First-Time User Onboarding Wizard */}
+      <OnboardingWizardModal
+        open={onboardingOpen}
+        onCompleteWithEndpoint={handleCompleteOnboardingWithEndpoint}
+        onSkip={handleSkipOnboarding}
+      />
+
       {/* Hermes-Style Settings Modal */}
       <SettingsModal
         open={settingsOpen}
@@ -2241,6 +2241,9 @@ export default function App() {
         agentSettings={agentSettings}
         appearance={appearance}
         securitySettings={securitySettings}
+        supabaseConfig={supabaseConfig}
+        authUser={authUser}
+        usageStats={usageStats}
         onClose={() => setSettingsOpen(false)}
         onSaveEndpoint={handleSaveEndpoint}
         onDeleteEndpoint={handleDeleteEndpoint}

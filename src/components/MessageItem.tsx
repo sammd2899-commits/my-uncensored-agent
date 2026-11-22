@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
-  FileCode2,
   FileText,
   GitBranch,
   Link2,
@@ -17,23 +16,19 @@ import {
   RefreshCw,
   Volume2,
   VolumeX,
-  Wand2,
   Wrench,
-  X,
 } from 'lucide-react';
 import type { ArtifactPreview, ChatMessage } from '../types';
-import { computePromptSavings } from '../utils/streamParser';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { SparkleIcon } from './SparkleIcon';
 
 interface MessageItemProps {
   message: ChatMessage;
   isStreaming: boolean;
-  isLastAssistant: boolean;
   compactMode: boolean;
   onCopy: (text: string) => void;
   onEditUserMessage: (messageId: string, newText: string) => void;
-  onRegenerate: (assistantMessageId: string) => void;
+  onRetryError: (assistantMessageId: string) => void;
   onForkFromMessage: (messageId: string) => void;
   onPreviewArtifact: (artifact: ArtifactPreview) => void;
   onOpenQuickUrl: () => void;
@@ -42,11 +37,10 @@ interface MessageItemProps {
 export function MessageItem({
   message,
   isStreaming,
-  isLastAssistant,
   compactMode,
   onCopy,
   onEditUserMessage,
-  onRegenerate,
+  onRetryError,
   onForkFromMessage,
   onPreviewArtifact,
   onOpenQuickUrl,
@@ -55,11 +49,8 @@ export function MessageItem({
   const [isEditing, setIsEditing] = useState(false);
   const [editDraft, setEditDraft] = useState(message.content);
   const [thinkingOpen, setThinkingOpen] = useState(false);
-  const [optimizedOpen, setOptimizedOpen] = useState(false);
   const [stepsOpen, setStepsOpen] = useState(true);
   const [openToolIds, setOpenToolIds] = useState<Record<string, boolean>>({});
-  const [showOriginalDiff, setShowOriginalDiff] = useState(false);
-  const [showPromptUsed, setShowPromptUsed] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
   useEffect(() => {
@@ -197,11 +188,6 @@ export function MessageItem({
   }
 
   // Assistant Message
-  const savings =
-    message.originalPrompt && message.optimizedPrompt
-      ? computePromptSavings(message.originalPrompt, message.optimizedPrompt)
-      : null;
-
   const phaseLabel =
     message.phase === 'optimizing'
       ? 'Optimizing prompt...'
@@ -346,77 +332,6 @@ export function MessageItem({
           </div>
         )}
 
-        {/* Compact Collapsible Optimized Prompt Chip (Agent Mode) */}
-        {message.optimizedPrompt && message.originalPrompt && (
-          <div className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/75 dark:bg-[#1E1F20] overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setOptimizedOpen((prev) => !prev)}
-              aria-expanded={optimizedOpen}
-              className="w-full flex items-center justify-between gap-2 px-3.5 py-2 text-left text-xs hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]/80 transition-colors cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-2 min-w-0">
-                <Wand2 className="w-3.5 h-3.5 text-[#9B72CB] shrink-0" />
-                <span className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
-                  Optimized Prompt
-                </span>
-                {savings && savings.savedChars > 0 && (
-                  <span className="text-[#5F6368] dark:text-[#9AA0A6] font-mono tabular-nums truncate">
-                    · {savings.savedPercent}% shorter (~{Math.max(1, savings.estTokensSaved)} tok saved)
-                  </span>
-                )}
-              </span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 text-[#5F6368] dark:text-[#9AA0A6] shrink-0 transition-transform ${
-                  optimizedOpen ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
-
-            {optimizedOpen && (
-              <div className="px-3.5 pb-3 pt-1 border-t border-[#DDE3EA] dark:border-[#333537]/80 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
-                    {showOriginalDiff ? 'Original vs. Redesigned' : 'Redesigned prompt sent to model'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowOriginalDiff((prev) => !prev)}
-                    className="text-[11px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:underline cursor-pointer"
-                  >
-                    {showOriginalDiff ? 'Hide original' : 'Compare original'}
-                  </button>
-                </div>
-
-                {showOriginalDiff ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                    <div className="p-2.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537]">
-                      <div className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6] mb-1">
-                        Original ({message.originalPrompt.length} chars)
-                      </div>
-                      <p className="text-[#5F6368] dark:text-[#9AA0A6] whitespace-pre-wrap break-words leading-relaxed">
-                        {message.originalPrompt}
-                      </p>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-white dark:bg-[#131314] border border-[#9B72CB]/45">
-                      <div className="text-[11px] text-[#9B72CB] mb-1">
-                        Redesigned ({message.optimizedPrompt.length} chars)
-                      </div>
-                      <p className="text-[#1F1F1F] dark:text-[#E3E3E3] whitespace-pre-wrap break-words leading-relaxed">
-                        {message.optimizedPrompt}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-xs text-[#1F1F1F] dark:text-[#E3E3E3] whitespace-pre-wrap break-words leading-relaxed">
-                    {message.optimizedPrompt}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
         {/* Collapsible Thinking Process Accordion (<think> or reasoning_content) */}
         {Boolean(message.reasoning) && (
           <div className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/60 dark:bg-[#1E1F20]/80 overflow-hidden">
@@ -483,7 +398,7 @@ export function MessageItem({
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => onRegenerate(message.id)}
+                onClick={() => onRetryError(message.id)}
                 className="h-9 px-3.5 rounded-full bg-white dark:bg-[#282A2C] hover:bg-[#F0F4F9] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
@@ -498,26 +413,6 @@ export function MessageItem({
                 <span>Update Endpoint URL</span>
               </button>
             </div>
-          </div>
-        )}
-
-        {/* Show Prompt Used inline drawer */}
-        {showPromptUsed && message.promptUsed && (
-          <div className="rounded-xl bg-[#F0F4F9] dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] p-3 text-xs space-y-1.5">
-            <div className="flex items-center justify-between text-[#5F6368] dark:text-[#9AA0A6]">
-              <span className="font-medium">Prompt sent to {message.modelId || 'model'}</span>
-              <button
-                type="button"
-                onClick={() => setShowPromptUsed(false)}
-                aria-label="Close prompt preview"
-                className="p-1 rounded-md hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <p className="font-mono text-[#1F1F1F] dark:text-[#E3E3E3] whitespace-pre-wrap break-words leading-relaxed">
-              {message.promptUsed}
-            </p>
           </div>
         )}
 
@@ -582,34 +477,6 @@ export function MessageItem({
               <GitBranch className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Fork</span>
             </button>
-
-            {isLastAssistant && (
-              <button
-                type="button"
-                onClick={() => onRegenerate(message.id)}
-                aria-label="Regenerate response"
-                title="Regenerate"
-                className="h-8 px-2.5 rounded-full hover:bg-[#F0F4F9] dark:hover:bg-[#282A2C] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] inline-flex items-center gap-1.5 text-xs transition-colors cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Regenerate</span>
-              </button>
-            )}
-
-            {Boolean(message.promptUsed) && (
-              <button
-                type="button"
-                onClick={() => setShowPromptUsed((prev) => !prev)}
-                aria-label="Show prompt used"
-                title="Show Prompt Used"
-                className="h-8 px-2.5 rounded-full hover:bg-[#F0F4F9] dark:hover:bg-[#282A2C] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] inline-flex items-center gap-1.5 text-xs transition-colors cursor-pointer"
-              >
-                <FileCode2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">
-                  {showPromptUsed ? 'Hide Prompt' : 'Show Prompt Used'}
-                </span>
-              </button>
-            )}
 
             {message.modelId && (
               <span className="ml-auto text-[11px] font-mono text-[#5F6368]/80 dark:text-[#9AA0A6]/75 truncate max-w-[160px] sm:max-w-[200px]">
