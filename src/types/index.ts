@@ -170,6 +170,8 @@ export interface ChatSession {
   pinned?: boolean;
   personaId?: string;
   compactedSummary?: string;
+  isPublic?: boolean;
+  shareId?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -193,11 +195,61 @@ export type SettingsTab =
   | 'parameters'
   | 'agent'
   | 'personas'
+  | 'marketplace'
   | 'memory'
   | 'commands'
+  | 'usage'
   | 'appearance'
   | 'security'
-  | 'data';
+  | 'data'
+  | 'feedback';
+
+export interface AuthUserProfile {
+  id: string;
+  email: string;
+}
+
+export type MarketplaceCategory =
+  | 'All'
+  | 'Coding'
+  | 'Content'
+  | 'Data'
+  | 'Business'
+  | 'General';
+
+export interface MarketplacePersona {
+  id: string;
+  userId: string | null;
+  name: string;
+  shortDescription: string;
+  category: Exclude<MarketplaceCategory, 'All'>;
+  systemPrompt: string;
+  authorName: string;
+  importsCount: number;
+  createdAt: string;
+}
+
+export interface UsageStats {
+  totalMessages: number;
+  totalTokens: number;
+  speedSamplesCount: number;
+  speedTpsSum: number;
+  modelCounts: Record<string, number>;
+  personaCounts: Record<string, number>;
+  updatedAt: number;
+}
+
+export type FeedbackCategory = 'Bug Report' | 'Feature Request' | 'General';
+
+export interface PublicSharedChat {
+  id: string;
+  title: string;
+  modelId: string;
+  shareId: string;
+  createdAt: number;
+  updatedAt: number;
+  messages: ChatMessage[];
+}
 
 export interface BackupPayload {
   version: 1 | 2;

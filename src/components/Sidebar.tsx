@@ -4,8 +4,11 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Folder,
   FolderPlus,
+  Link2Off,
+  LogOut,
   Menu,
   MessageSquare,
   Pencil,
@@ -13,16 +16,19 @@ import {
   Plus,
   Search,
   Settings,
+  Share2,
   Trash2,
   X,
 } from 'lucide-react';
-import type { ChatFolder, ChatSession, CustomEndpoint } from '../types';
+import type { AuthUserProfile, ChatFolder, ChatSession, CustomEndpoint } from '../types';
+import { getUserInitials } from '../utils/multiUserUtils';
 
 interface SidebarProps {
   chats: ChatSession[];
   folders: ChatFolder[];
   activeChatId: string | null;
   activeEndpoint: CustomEndpoint | undefined;
+  authUser: AuthUserProfile | null;
   desktopCollapsed: boolean;
   mobileOpen: boolean;
   onToggleDesktopCollapse: () => void;
@@ -32,10 +38,13 @@ interface SidebarProps {
   onRenameChat: (chatId: string, newTitle: string) => void;
   onDeleteChat: (chatId: string) => void;
   onTogglePinChat: (chatId: string) => void;
+  onToggleShareChat: (chatId: string) => void;
+  onCopyShareLink: (chat: ChatSession) => void;
   onMoveChatToFolder: (chatId: string, folderId: string | null) => void;
   onCreateFolder: (name: string) => void;
   onDeleteFolder: (folderId: string) => void;
   onOpenSettings: () => void;
+  onSignOut: () => void;
 }
 
 export function Sidebar({
@@ -43,6 +52,7 @@ export function Sidebar({
   folders,
   activeChatId,
   activeEndpoint,
+  authUser,
   desktopCollapsed,
   mobileOpen,
   onToggleDesktopCollapse,
@@ -52,10 +62,13 @@ export function Sidebar({
   onRenameChat,
   onDeleteChat,
   onTogglePinChat,
+  onToggleShareChat,
+  onCopyShareLink,
   onMoveChatToFolder,
   onCreateFolder,
   onDeleteFolder,
   onOpenSettings,
+  onSignOut,
 }: SidebarProps) {
   const [search, setSearch] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -64,6 +77,7 @@ export function Sidebar({
   const [addingFolder, setAddingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [movingChatId, setMovingChatId] = useState<string | null>(null);
+  const [sharingChatId, setSharingChatId] = useState<string | null>(null);
 
   const normalizedQuery = search.trim().toLowerCase();
 
@@ -121,6 +135,7 @@ export function Sidebar({
     const isActive = chat.id === activeChatId;
     const isRenaming = renamingId === chat.id;
     const isMoving = movingChatId === chat.id;
+    const isShareOpen = sharingChatId === chat.id;
 
     return (
       <li key={chat.id} className="group relative">
@@ -194,6 +209,28 @@ export function Sidebar({
                 </button>
                 <button
                   type="button"
+                  onClick={() => {
+                    if (chat.isPublic && chat.shareId) {
+                      setSharingChatId(isShareOpen ? null : chat.id);
+                    } else {
+                      onToggleShareChat(chat.id);
+                      setSharingChatId(chat.id);
+                    }
+                  }}
+                  aria-label={
+                    chat.isPublic ? `Manage sharing for ${chat.title}` : `Share chat ${chat.title}`
+                  }
+                  title={chat.isPublic ? 'Shared link active' : 'Share read-only link'}
+                  className={`p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer ${
+                    chat.isPublic
+                      ? 'text-[#4285F4]'
+                      : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
+                  }`}
+                >
+                  <Share2 className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setMovingChatId(isMoving ? null : chat.id)}
                   aria-label={`Move ${chat.title} to folder`}
                   title="Move to folder"
@@ -255,6 +292,30 @@ export function Sidebar({
                     {f.name}
                   </button>
                 ))}
+              </div>
+            )}
+
+            {isShareOpen && chat.isPublic && chat.shareId && (
+              <div className="mt-1 mx-2 p-2 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] flex items-center justify-between gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onCopyShareLink(chat)}
+                  className="flex-1 h-7 px-2 rounded-lg bg-[#F0F4F9] dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] text-[11px] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Copy className="w-3 h-3 text-[#4285F4]" />
+                  <span>Copy Link</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleShareChat(chat.id);
+                    setSharingChatId(null);
+                  }}
+                  className="h-7 px-2 rounded-lg border border-rose-500/30 text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Link2Off className="w-3 h-3" />
+                  <span>Stop Sharing</span>
+                </button>
               </div>
             )}
           </div>
@@ -478,8 +539,45 @@ export function Sidebar({
         )}
       </div>
 
-      {/* Bottom: Settings + Connection Status */}
-      <div className={`p-3 border-t border-[#DDE3EA] dark:border-[#333537]/60 ${isCollapsed ? 'flex flex-col items-center gap-1.5' : 'space-y-1'}`}>
+      {/* Bottom: Signed-in User + Settings + Connection Status */}
+      <div className={`p-3 border-t border-[#DDE3EA] dark:border-[#333537]/60 ${isCollapsed ? 'flex flex-col items-center gap-1.5' : 'space-y-1.5'}`}>
+        {authUser && (
+          <div
+            className={`flex items-center gap-2.5 ${
+              isCollapsed
+                ? 'flex-col'
+                : 'px-2 py-1.5 rounded-2xl bg-[#E9EEF6]/70 dark:bg-[#131314]/60 border border-[#DDE3EA]/70 dark:border-[#333537]/60'
+            }`}
+          >
+            <div
+              title={authUser.email}
+              className="w-7 h-7 rounded-full bg-gradient-to-br from-[#4285F4] via-[#9B72CB] to-[#D96570] text-white text-[11px] font-semibold flex items-center justify-center shrink-0"
+            >
+              {getUserInitials(authUser.email)}
+            </div>
+            {!isCollapsed && (
+              <span
+                className="flex-1 min-w-0 text-xs text-[#1F1F1F] dark:text-[#E3E3E3] truncate"
+                title={authUser.email}
+              >
+                {authUser.email}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                onSignOut();
+                if (isMobile) onCloseMobile();
+              }}
+              aria-label="Sign out"
+              title="Sign out"
+              className="h-8 w-8 rounded-full flex items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:text-rose-500 hover:bg-rose-500/10 transition-colors shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         <button
           type="button"
           onClick={() => {

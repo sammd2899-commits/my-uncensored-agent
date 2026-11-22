@@ -4,14 +4,18 @@ import {
   Brain,
   Database,
   Download,
+  Gauge,
   Lock,
+  MessageSquarePlus,
   Moon,
   Palette,
   RotateCcw,
   Server,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
+  Store,
   Sun,
   Terminal,
   Trash2,
@@ -22,6 +26,7 @@ import {
 import type {
   AgentModeSettings,
   AppearanceSettings,
+  AuthUserProfile,
   BackupPayload,
   ChatFolder,
   ChatSession,
@@ -31,6 +36,8 @@ import type {
   SecuritySettings,
   SettingsTab,
   SlashCommand,
+  SupabaseConfig,
+  UsageStats,
 } from '../types';
 import {
   DEFAULT_AGENT_SYSTEM_PROMPT,
@@ -42,6 +49,7 @@ import {
   encryptBackupJson,
   isEncryptedBackup,
 } from '../utils/cryptoUtils';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import { CustomEndpointsPanel } from './CustomEndpointsPanel';
 import {
   MemoryPanel,
@@ -50,6 +58,11 @@ import {
   SecurityPanel,
   SlashCommandsPanel,
 } from './SettingsTabsExtra';
+import {
+  FeedbackPanel,
+  MarketplacePanel,
+  UsageSpeedPanel,
+} from './SettingsTabsMultiUser';
 
 interface SettingsModalProps {
   open: boolean;
@@ -66,6 +79,9 @@ interface SettingsModalProps {
   agentSettings: AgentModeSettings;
   appearance: AppearanceSettings;
   securitySettings: SecuritySettings;
+  supabaseConfig: SupabaseConfig;
+  authUser: AuthUserProfile | null;
+  usageStats: UsageStats;
   onClose: () => void;
   onSaveEndpoint: (endpoint: CustomEndpoint) => void;
   onDeleteEndpoint: (endpointId: string) => void;
@@ -98,11 +114,14 @@ const NAV_ITEMS: Array<{
   { id: 'parameters', group: 'Intelligence', label: 'Model Parameters', icon: SlidersHorizontal },
   { id: 'agent', label: 'Agent Mode', icon: Wand2 },
   { id: 'personas', label: 'Personas', icon: Sparkles },
+  { id: 'marketplace', label: 'Persona Marketplace', icon: Store },
   { id: 'memory', label: 'Memory & Context', icon: Brain },
   { id: 'commands', label: 'Slash Commands', icon: Terminal },
-  { id: 'appearance', group: 'Workspace', label: 'Appearance', icon: Palette },
+  { id: 'usage', group: 'Workspace', label: 'Usage & Speed', icon: Gauge },
+  { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'security', label: 'Security', icon: ShieldCheck },
   { id: 'data', label: 'Data & Backup', icon: Database },
+  { id: 'feedback', label: 'Send Feedback', icon: MessageSquarePlus },
 ];
 
 export function SettingsModal({
@@ -120,6 +139,9 @@ export function SettingsModal({
   agentSettings,
   appearance,
   securitySettings,
+  supabaseConfig,
+  authUser,
+  usageStats,
   onClose,
   onSaveEndpoint,
   onDeleteEndpoint,
@@ -146,7 +168,9 @@ export function SettingsModal({
   const [backupPassword, setBackupPassword] = useState('');
   const [pendingEncryptedImport, setPendingEncryptedImport] = useState<string | null>(null);
   const [decryptPassword, setDecryptPassword] = useState('');
+  const [showIosInstallTip, setShowIosInstallTip] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   useEffect(() => {
     if (open) {
@@ -267,22 +291,62 @@ export function SettingsModal({
             className="relative z-10 w-full h-full sm:h-[min(90vh,860px)] sm:max-w-5xl sm:rounded-3xl bg-white dark:bg-[#1E1F20] border-0 sm:border border-[#DDE3EA] dark:border-[#333537] shadow-2xl flex flex-col overflow-hidden"
           >
             {/* Modal Top Header */}
-            <div className="flex items-center justify-between px-5 py-3 border-b border-[#DDE3EA] dark:border-[#333537] shrink-0">
+            <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-[#DDE3EA] dark:border-[#333537] shrink-0">
               <h2
                 id="settings-modal-title"
                 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]"
               >
                 Settings
               </h2>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close settings"
-                className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#F0F4F9] dark:hover:bg-[#282A2C] transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                {!isInstalled && isInstallable && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await install();
+                      if (ok) onToast('success', 'Lumina installed on your device!');
+                    }}
+                    className="h-8 px-3 rounded-full bg-[#1A73E8]/12 hover:bg-[#1A73E8]/20 border border-[#4285F4]/35 text-xs font-medium text-[#1A73E8] dark:text-[#8AB4F8] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>Install App</span>
+                  </button>
+                )}
+                {!isInstalled && !isInstallable && isIOS && (
+                  <button
+                    type="button"
+                    onClick={() => setShowIosInstallTip((prev) => !prev)}
+                    className="h-8 px-3 rounded-full bg-[#F0F4F9] dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                  >
+                    <Smartphone className="w-3.5 h-3.5 text-[#4285F4]" />
+                    <span>Install App</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close settings"
+                  className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#F0F4F9] dark:hover:bg-[#282A2C] transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
+
+            {showIosInstallTip && !isInstalled && (
+              <div className="px-5 py-2.5 bg-[#1A73E8]/10 border-b border-[#4285F4]/25 flex items-center justify-between gap-3 text-xs text-[#1F1F1F] dark:text-[#E3E3E3]">
+                <span>
+                  On iOS Safari, tap <strong>Share</strong> then <strong>Add to Home Screen</strong> to install Lumina.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowIosInstallTip(false)}
+                  className="text-[#1A73E8] dark:text-[#8AB4F8] font-medium shrink-0 cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
 
             {/* Body: Left Hermes Rail + Right Content Area */}
             <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
@@ -367,11 +431,31 @@ export function SettingsModal({
                   />
                 )}
 
+                {activeTab === 'marketplace' && (
+                  <MarketplacePanel
+                    supabaseConfig={supabaseConfig}
+                    authUser={authUser}
+                    existingPersonaNames={personas.map((p) => p.name)}
+                    onImportPersona={onCreatePersona}
+                    onToast={onToast}
+                  />
+                )}
+
                 {activeTab === 'commands' && (
                   <SlashCommandsPanel
                     commands={slashCommands}
                     onAddCommand={onAddSlashCommand}
                     onDeleteCommand={onDeleteSlashCommand}
+                  />
+                )}
+
+                {activeTab === 'usage' && <UsageSpeedPanel stats={usageStats} />}
+
+                {activeTab === 'feedback' && (
+                  <FeedbackPanel
+                    supabaseConfig={supabaseConfig}
+                    authUser={authUser}
+                    onToast={onToast}
                   />
                 )}
 

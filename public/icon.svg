@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="luminaGrad" x1="96" y1="96" x2="416" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4285F4"/>
+      <stop offset="52%" stop-color="#9B72CB"/>
+      <stop offset="100%" stop-color="#D96570"/>
+    </linearGradient>
+    <radialGradient id="luminaGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#4285F4" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#131314" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#131314"/>
+  <circle cx="256" cy="256" r="210" fill="url(#luminaGlow)"/>
+  <path d="M256 98C268 184 328 244 414 256C328 268 268 328 256 414C244 328 184 268 98 256C184 244 244 184 256 98Z" fill="url(#luminaGrad)"/>
+</svg>

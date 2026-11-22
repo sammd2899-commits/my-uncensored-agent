@@ -11,7 +11,9 @@ import type {
   SlashCommand,
   SupabaseConfig,
   ToolSettings,
+  UsageStats,
 } from '../types';
+import { EMPTY_USAGE_STATS } from './multiUserUtils';
 
 export const STORAGE_KEYS = {
   ENDPOINTS: 'lumina_endpoints_v1',
@@ -26,6 +28,8 @@ export const STORAGE_KEYS = {
   SLASH_COMMANDS: 'lumina_slash_commands_v1',
   TOOL_SETTINGS: 'lumina_tool_settings_v1',
   SECURITY_SETTINGS: 'lumina_security_settings_v1',
+  USAGE_STATS: 'lumina_usage_stats_v1',
+  ONBOARDING_COMPLETED: 'lumina_onboarding_v1',
 } as const;
 
 const LEGACY_AGENT_SYSTEM_PROMPTS = new Set([
@@ -472,6 +476,64 @@ export function loadSecuritySettings(): SecuritySettings {
 
 export function saveSecuritySettings(settings: SecuritySettings): void {
   safeWriteJson(STORAGE_KEYS.SECURITY_SETTINGS, settings);
+}
+
+export function loadUsageStats(): UsageStats {
+  const stored = safeReadJson<Partial<UsageStats>>(STORAGE_KEYS.USAGE_STATS, {});
+  return {
+    ...EMPTY_USAGE_STATS,
+    ...stored,
+    modelCounts:
+      stored.modelCounts && typeof stored.modelCounts === 'object' ? stored.modelCounts : {},
+    personaCounts:
+      stored.personaCounts && typeof stored.personaCounts === 'object' ? stored.personaCounts : {},
+  };
+}
+
+export function saveUsageStats(stats: UsageStats): void {
+  safeWriteJson(STORAGE_KEYS.USAGE_STATS, stats);
+}
+
+export function loadOnboardingCompleted(): boolean {
+  try {
+    return window.localStorage.getItem(STORAGE_KEYS.ONBOARDING_COMPLETED) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveOnboardingCompleted(completed: boolean): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEYS.ONBOARDING_COMPLETED, completed ? 'true' : 'false');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearLocalUserData(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const keysToClear = [
+      STORAGE_KEYS.ENDPOINTS,
+      STORAGE_KEYS.CHATS,
+      STORAGE_KEYS.ACTIVE_CHAT_ID,
+      STORAGE_KEYS.AGENT_SETTINGS,
+      STORAGE_KEYS.FOLDERS,
+      STORAGE_KEYS.MEMORIES,
+      STORAGE_KEYS.PERSONAS,
+      STORAGE_KEYS.ACTIVE_PERSONA_ID,
+      STORAGE_KEYS.SLASH_COMMANDS,
+      STORAGE_KEYS.TOOL_SETTINGS,
+      STORAGE_KEYS.SECURITY_SETTINGS,
+      STORAGE_KEYS.USAGE_STATS,
+      STORAGE_KEYS.ONBOARDING_COMPLETED,
+    ];
+    for (const key of keysToClear) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function serializeBackup(payload: Omit<BackupPayload, 'version' | 'exportedAt'>): string {

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowDown } from 'lucide-react';
+import { ArrowDown, Loader2 } from 'lucide-react';
 import type {
   AgentModeSettings,
   AgentModeType,
   AppearanceSettings,
   ArtifactPreview,
+  AuthUserProfile,
   AutonomousStep,
   BackupPayload,
   ChatFolder,
@@ -21,9 +22,18 @@ import type {
   SlashCommand,
   ToastItem,
   ToolSettings,
+  UsageStats,
 } from './types';
 import {
+  BUILTIN_FOLDERS,
+  BUILTIN_PERSONAS,
+  BUILTIN_SLASH_COMMANDS,
+  DEFAULT_AGENT_SETTINGS,
+  DEFAULT_SECURITY_SETTINGS,
+  DEFAULT_TOOL_SETTINGS,
   MACHIAVELLI_PERSONA_ID,
+  clearLocalUserData,
+  createDefaultEndpoints,
   loadActiveChatId,
   loadActivePersonaId,
   loadAgentSettings,
@@ -32,11 +42,13 @@ import {
   loadEndpoints,
   loadFolders,
   loadMemories,
+  loadOnboardingCompleted,
   loadPersonas,
   loadSecuritySettings,
   loadSlashCommands,
   loadSupabaseConfig,
   loadToolSettings,
+  loadUsageStats,
   mergeWithBuiltinPersonas,
   resolveAgentSystemPrompt,
   saveActiveChatId,
@@ -47,13 +59,21 @@ import {
   saveEndpoints,
   saveFolders,
   saveMemories,
+  saveOnboardingCompleted,
   savePersonas,
   saveSecuritySettings,
   saveSlashCommands,
   saveToolSettings,
+  saveUsageStats,
 } from './utils/storage';
+import {
+  EMPTY_USAGE_STATS,
+  extractShareIdFromPath,
+  generateUuidV4,
+  recordUsageSample,
+} from './utils/multiUserUtils';
 import { generateChatTitle } from './utils/streamParser';
-import { estimateChatTokens, parseContextWindow } from './utils/tokenUtils';
+import { estimateChatTokens, estimateTokens, parseContextWindow } from './utils/tokenUtils';
 import {
   buildSystemContextPrompt,
   compactConversationHistory,
@@ -72,6 +92,7 @@ import {
   deletePersonaFromSupabase,
   deleteSlashCommandFromSupabase,
   fetchPersonaPromptFromSupabase,
+  getCurrentAuthUser,
   isSupabaseConfigured,
   pullAllFromSupabase,
   pushChatToSupabase,
@@ -80,7 +101,11 @@ import {
   pushMemoriesToSupabase,
   pushPersonasToSupabase,
   pushSlashCommandsToSupabase,
+  pushUsageStatsToSupabase,
   pushUserSettingsToSupabase,
+  signOutFromSupabase,
+  subscribeToAuthChanges,
+  updateChatSharingInSupabase,
 } from './services/supabaseClient';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
@@ -92,6 +117,10 @@ import { QuickUrlPopover } from './components/QuickUrlPopover';
 import { ToastContainer } from './components/ToastContainer';
 import { CanvasPreviewPanel } from './components/CanvasPreviewPanel';
 import { PinLockScreen } from './components/PinLockScreen';
+import { AuthScreen } from './components/AuthScreen';
+import { OnboardingWizardModal } from './components/OnboardingWizardModal';
+import { SharedChatView } from './components/SharedChatView';
+import { SparkleIcon } from './components/SparkleIcon';
 
 function createId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -117,7 +146,23 @@ export default function App() {
   const [toolSettings, setToolSettings] = useState<ToolSettings>(() => loadToolSettings());
   // Read Supabase credentials exclusively from build-time env vars (never localStorage or UI)
   const supabaseConfig = useMemo(() => loadSupabaseConfig(), []);
+  const supabaseEnabled = isSupabaseConfigured(supabaseConfig);
   const [securitySettings, setSecuritySettings] = useState<SecuritySettings>(() => loadSecuritySettings());
+  const [usageStats, setUsageStats] = useState<UsageStats>(() => loadUsageStats());
+  const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(() =>
+    loadOnboardingCompleted()
+  );
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+
+  // Lightweight client route tracking for public /share/:shareId links
+  const [currentPath, setCurrentPath] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+  const sharedChatId = useMemo(() => extractShareIdFromPath(currentPath), [currentPath]);
+
+  // Supabase Auth session state
+  const [authUser, setAuthUser] = useState<AuthUserProfile | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(() => supabaseEnabled && !sharedChatId);
 
   // Selected Endpoint & Model for new chats / current session
   const defaultEp = useMemo(
@@ -158,22 +203,57 @@ export default function App() {
   const lastScrollTopRef = useRef(0);
   const touchStartYRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef(false);
-  const initialCloudPullDoneRef = useRef(false);
+  const hydratedUserIdRef = useRef<string | null>(null);
   const machiavelliLoadedRef = useRef(false);
 
-  // Persist to localStorage
-  useEffect(() => saveEndpoints(endpoints), [endpoints]);
-  useEffect(() => saveFolders(folders), [folders]);
-  useEffect(() => saveChats(chats), [chats]);
-  useEffect(() => saveActiveChatId(activeChatId), [activeChatId]);
-  useEffect(() => saveMemories(memories), [memories]);
-  useEffect(() => savePersonas(personas), [personas]);
-  useEffect(() => saveActivePersonaId(activePersonaId), [activePersonaId]);
-  useEffect(() => saveSlashCommands(slashCommands), [slashCommands]);
-  useEffect(() => saveAgentSettings(agentSettings), [agentSettings]);
+  useEffect(() => {
+    const handlePopState = () => setCurrentPath(window.location.pathname);
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Persist to localStorage (only when not on public share route and either local mode or signed in)
+  const canPersistLocally = !sharedChatId && (!supabaseEnabled || Boolean(authUser));
+  useEffect(() => {
+    if (canPersistLocally) saveEndpoints(endpoints);
+  }, [canPersistLocally, endpoints]);
+  useEffect(() => {
+    if (canPersistLocally) saveFolders(folders);
+  }, [canPersistLocally, folders]);
+  useEffect(() => {
+    if (canPersistLocally) saveChats(chats);
+  }, [canPersistLocally, chats]);
+  useEffect(() => {
+    if (canPersistLocally) saveActiveChatId(activeChatId);
+  }, [canPersistLocally, activeChatId]);
+  useEffect(() => {
+    if (canPersistLocally) saveMemories(memories);
+  }, [canPersistLocally, memories]);
+  useEffect(() => {
+    if (canPersistLocally) savePersonas(personas);
+  }, [canPersistLocally, personas]);
+  useEffect(() => {
+    if (canPersistLocally) saveActivePersonaId(activePersonaId);
+  }, [canPersistLocally, activePersonaId]);
+  useEffect(() => {
+    if (canPersistLocally) saveSlashCommands(slashCommands);
+  }, [canPersistLocally, slashCommands]);
+  useEffect(() => {
+    if (canPersistLocally) saveAgentSettings(agentSettings);
+  }, [canPersistLocally, agentSettings]);
   useEffect(() => saveAppearance(appearance), [appearance]);
-  useEffect(() => saveToolSettings(toolSettings), [toolSettings]);
-  useEffect(() => saveSecuritySettings(securitySettings), [securitySettings]);
+  useEffect(() => {
+    if (canPersistLocally) saveToolSettings(toolSettings);
+  }, [canPersistLocally, toolSettings]);
+  useEffect(() => {
+    if (canPersistLocally) saveSecuritySettings(securitySettings);
+  }, [canPersistLocally, securitySettings]);
+  useEffect(() => {
+    if (canPersistLocally) saveUsageStats(usageStats);
+  }, [canPersistLocally, usageStats]);
+  useEffect(() => {
+    if (canPersistLocally) saveOnboardingCompleted(onboardingCompleted);
+  }, [canPersistLocally, onboardingCompleted]);
 
   // Apply Dark / Light theme class to <html>
   useEffect(() => {
@@ -197,54 +277,130 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Silent initial background pull from Supabase when env vars are configured
+  // Initialize Supabase Auth session + subscribe to changes
   useEffect(() => {
-    if (initialCloudPullDoneRef.current) return;
-    if (!isSupabaseConfigured(supabaseConfig)) return;
-    initialCloudPullDoneRef.current = true;
+    if (!supabaseEnabled || sharedChatId) {
+      setAuthLoading(false);
+      return;
+    }
+    let mounted = true;
+    setAuthLoading(true);
     void (async () => {
-      const res = await pullAllFromSupabase(supabaseConfig);
+      const user = await getCurrentAuthUser(supabaseConfig);
+      if (!mounted) return;
+      setAuthUser(user);
+      setAuthLoading(false);
+    })();
+    const unsubscribe = subscribeToAuthChanges(supabaseConfig, (user) => {
+      if (!mounted) return;
+      setAuthUser(user);
+      setAuthLoading(false);
+    });
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [supabaseEnabled, supabaseConfig, sharedChatId]);
+
+  // Strict per-user pull from Supabase whenever an authenticated user signs in
+  useEffect(() => {
+    if (!supabaseEnabled || !authUser?.id || sharedChatId) return;
+    if (hydratedUserIdRef.current === authUser.id) return;
+
+    let cancelled = false;
+    machiavelliLoadedRef.current = false;
+
+    void (async () => {
+      const res = await pullAllFromSupabase(supabaseConfig, authUser.id);
+      if (cancelled) return;
+      hydratedUserIdRef.current = authUser.id;
       if (!res.ok) return;
+
       const d = res.data;
-      if (d.endpoints && d.endpoints.length > 0) setEndpoints(d.endpoints);
+      if (d.endpoints && d.endpoints.length > 0) {
+        setEndpoints(d.endpoints);
+        const preferred = d.endpoints.find((e) => e.useForNewChats) ?? d.endpoints[0];
+        if (preferred) {
+          setSelectedEndpointId(preferred.id);
+          setSelectedModelId(preferred.defaultModel || preferred.discoveredModels[0] || '');
+        }
+      } else {
+        const freshDefaults = createDefaultEndpoints();
+        setEndpoints(freshDefaults);
+        setSelectedEndpointId(freshDefaults[0]?.id ?? '');
+        setSelectedModelId(freshDefaults[0]?.defaultModel ?? '');
+      }
+
       if (d.folders && d.folders.length > 0) {
         const cleanedFolders = d.folders.filter(
           (f) => f.id !== 'folder-general' && f.id !== 'folder-coding'
         );
-        if (cleanedFolders.length > 0) setFolders(cleanedFolders);
+        setFolders(cleanedFolders.length > 0 ? cleanedFolders : BUILTIN_FOLDERS);
+      } else {
+        setFolders(BUILTIN_FOLDERS);
       }
-      if (d.chats && d.chats.length > 0) setChats(d.chats);
-      if (d.memories) setMemories(d.memories);
-      if (d.personas) {
-        setPersonas(mergeWithBuiltinPersonas(d.personas, { preservePrivatePrompt: true }));
-        machiavelliLoadedRef.current = true;
-      }
-      if (d.slashCommands && d.slashCommands.length > 0) setSlashCommands(d.slashCommands);
+
+      setChats(d.chats ?? []);
+      setActiveChatId(null);
+      setMemories(d.memories ?? []);
+      setPersonas(
+        mergeWithBuiltinPersonas(d.personas ?? BUILTIN_PERSONAS, { preservePrivatePrompt: true })
+      );
+      machiavelliLoadedRef.current = true;
+      setSlashCommands(d.slashCommands && d.slashCommands.length > 0 ? d.slashCommands : BUILTIN_SLASH_COMMANDS);
+
       if (d.agentSettings) {
         setAgentSettings({
           ...d.agentSettings,
           systemPrompt: resolveAgentSystemPrompt(d.agentSettings.systemPrompt),
         });
+      } else {
+        setAgentSettings(DEFAULT_AGENT_SETTINGS);
       }
       if (d.appearance) setAppearance(d.appearance);
-      if (d.toolSettings) setToolSettings(d.toolSettings);
-      if (d.securitySettings) setSecuritySettings(d.securitySettings);
-    })();
-  }, [supabaseConfig]);
+      setToolSettings(d.toolSettings ?? DEFAULT_TOOL_SETTINGS);
+      setSecuritySettings(d.securitySettings ?? DEFAULT_SECURITY_SETTINGS);
+      setUsageStats(d.usageStats ?? { ...EMPTY_USAGE_STATS });
+      setOnboardingCompleted(d.onboardingCompleted);
 
-  // Background user settings sync to Supabase when changed
+      const skipAutoWizard =
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('autostart') === '1';
+      if (!d.onboardingCompleted && !skipAutoWizard) {
+        setOnboardingOpen(true);
+      } else {
+        setOnboardingOpen(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [supabaseEnabled, supabaseConfig, authUser?.id, sharedChatId]);
+
+  // Background user settings sync to Supabase when changed (after initial hydration)
   useEffect(() => {
-    if (!isSupabaseConfigured(supabaseConfig)) return;
+    if (!supabaseEnabled || !authUser?.id || hydratedUserIdRef.current !== authUser.id) return;
     const timer = window.setTimeout(() => {
-      void pushUserSettingsToSupabase(supabaseConfig, {
+      void pushUserSettingsToSupabase(supabaseConfig, authUser.id, {
         agentSettings,
         appearance,
         toolSettings,
         securitySettings,
+        onboardingCompleted,
       }).catch(() => {});
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [supabaseConfig, agentSettings, appearance, toolSettings, securitySettings]);
+  }, [
+    supabaseEnabled,
+    supabaseConfig,
+    authUser?.id,
+    agentSettings,
+    appearance,
+    toolSettings,
+    securitySettings,
+    onboardingCompleted,
+  ]);
 
   const activeChat = useMemo(
     () => chats.find((c) => c.id === activeChatId) ?? null,
@@ -290,10 +446,10 @@ export default function App() {
 
   const syncChatAsync = useCallback(
     (chatToSync: ChatSession) => {
-      if (!isSupabaseConfigured(supabaseConfig)) return;
-      void pushChatToSupabase(supabaseConfig, chatToSync).catch(() => {});
+      if (!supabaseEnabled || !authUser?.id) return;
+      void pushChatToSupabase(supabaseConfig, authUser.id, chatToSync).catch(() => {});
     },
-    [supabaseConfig]
+    [supabaseEnabled, supabaseConfig, authUser?.id]
   );
 
   // Non-intrusive scroll tracking: pauses auto-scroll the instant the user scrolls upward
@@ -443,8 +599,8 @@ export default function App() {
           ep.id === saved.id ? ep : { ...ep, isFallback: false }
         );
       }
-      if (isSupabaseConfigured(supabaseConfig)) {
-        void pushEndpointsToSupabase(supabaseConfig, next).catch(() => {});
+      if (supabaseEnabled && authUser?.id) {
+        void pushEndpointsToSupabase(supabaseConfig, authUser.id, next).catch(() => {});
       }
       return next;
     });
@@ -465,8 +621,8 @@ export default function App() {
         setSelectedEndpointId(next[0].id);
         setSelectedModelId(next[0].defaultModel || '');
       }
-      if (isSupabaseConfigured(supabaseConfig)) {
-        void deleteEndpointFromSupabase(supabaseConfig, endpointId).catch(() => {});
+      if (supabaseEnabled && authUser?.id) {
+        void deleteEndpointFromSupabase(supabaseConfig, authUser.id, endpointId).catch(() => {});
       }
       return next;
     });
@@ -511,14 +667,14 @@ export default function App() {
       }));
       setMemories((prev) => {
         const next = [...created, ...prev];
-        if (isSupabaseConfigured(supabaseConfig)) {
-          void pushMemoriesToSupabase(supabaseConfig, created).catch(() => {});
+        if (supabaseEnabled && authUser?.id) {
+          void pushMemoriesToSupabase(supabaseConfig, authUser.id, created).catch(() => {});
         }
         return next;
       });
       addToast('info', `Auto-saved ${created.length} new personal memor${created.length === 1 ? 'y' : 'ies'}.`);
     },
-    [agentSettings.autoSaveMemories, memories, supabaseConfig, addToast]
+    [agentSettings.autoSaveMemories, memories, supabaseEnabled, supabaseConfig, authUser?.id, addToast]
   );
 
   // Step 2 core streaming handler: streams the actual answer (`stream: true`) using functional
@@ -580,6 +736,8 @@ export default function App() {
 
       let fallbackPromise: Promise<void> | null = null;
       let settled = false;
+      let firstTokenAt: number | null = null;
+      const streamRequestedAt = performance.now();
 
       try {
         await streamChatCompletion(
@@ -597,6 +755,9 @@ export default function App() {
           controller.signal,
           {
             onToken: ({ content, reasoning, isThinking }) => {
+              if (firstTokenAt === null && (content || reasoning)) {
+                firstTokenAt = performance.now();
+              }
               setChats((prev) =>
                 prev.map((chat) =>
                   chat.id !== chatId
@@ -624,6 +785,27 @@ export default function App() {
             onComplete: ({ content, reasoning }) => {
               settled = true;
               markEndpointStatus(endpoint.id, 'connected');
+
+              // Measure lightweight streaming usage & tokens/sec
+              const completedAt = performance.now();
+              const durationSec = Math.max(0.15, (completedAt - (firstTokenAt ?? streamRequestedAt)) / 1000);
+              const outputTokens = estimateTokens(`${content}${reasoning || ''}`);
+              const promptTokens = estimateTokens(latestUserPrompt || '');
+              const tps = outputTokens > 0 ? outputTokens / durationSec : undefined;
+              setUsageStats((prev) => {
+                const next = recordUsageSample(prev, {
+                  tokensAdded: promptTokens + outputTokens,
+                  tokensPerSecond: tps,
+                  modelId: modelId || endpoint.defaultModel || endpoint.name,
+                  personaName: activePersona?.name || 'Default Assistant',
+                  messagesAdded: 1,
+                });
+                if (supabaseEnabled && authUser?.id) {
+                  void pushUsageStatsToSupabase(supabaseConfig, authUser.id, next).catch(() => {});
+                }
+                return next;
+              });
+
               setChats((prev) =>
                 prev.map((chat) => {
                   if (chat.id !== chatId) return chat;
@@ -778,6 +960,7 @@ export default function App() {
     },
     [
       activePersona?.id,
+      activePersona?.name,
       activePersona?.systemPrompt,
       memories,
       agentSettings.temperature,
@@ -785,7 +968,9 @@ export default function App() {
       agentSettings.maxTokens,
       agentSettings.repeatPenalty,
       agentSettings.enableThinking,
+      supabaseEnabled,
       supabaseConfig,
+      authUser?.id,
       markEndpointStatus,
       scrollToBottomIfFollowing,
       syncChatAsync,
@@ -1505,8 +1690,8 @@ export default function App() {
       handleStopStreaming();
       setActiveChatId(null);
     }
-    if (isSupabaseConfigured(supabaseConfig)) {
-      void deleteChatFromSupabase(supabaseConfig, chatId).catch(() => {});
+    if (supabaseEnabled && authUser?.id) {
+      void deleteChatFromSupabase(supabaseConfig, authUser.id, chatId).catch(() => {});
     }
     addToast('info', 'Chat deleted.');
   };
@@ -1533,6 +1718,57 @@ export default function App() {
     );
   };
 
+  const handleCopyShareLink = async (chat: ChatSession) => {
+    if (!chat.shareId) return;
+    const shareUrl = `${window.location.origin}/share/${chat.shareId}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      addToast('success', 'Link copied ✓');
+    } catch {
+      addToast('info', shareUrl);
+    }
+  };
+
+  const handleToggleShareChat = async (chatId: string) => {
+    const target = chats.find((c) => c.id === chatId);
+    if (!target) return;
+
+    const nextIsPublic = !target.isPublic;
+    const nextShareId = nextIsPublic ? target.shareId || generateUuidV4() : target.shareId ?? null;
+
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === chatId ? { ...c, isPublic: nextIsPublic, shareId: nextShareId } : c
+      )
+    );
+
+    if (supabaseEnabled && authUser?.id) {
+      const res = await updateChatSharingInSupabase(
+        supabaseConfig,
+        authUser.id,
+        target,
+        nextIsPublic,
+        nextShareId
+      );
+      if (!res.ok) {
+        addToast('error', `Could not update share status: ${res.error}`);
+        return;
+      }
+    }
+
+    if (nextIsPublic && nextShareId) {
+      const shareUrl = `${window.location.origin}/share/${nextShareId}`;
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        addToast('success', 'Link copied ✓');
+      } catch {
+        addToast('success', `Shared link ready: ${shareUrl}`);
+      }
+    } else {
+      addToast('info', 'Stopped sharing — public link revoked.');
+    }
+  };
+
   const handleMoveChatToFolder = (chatId: string, folderId: string | null) => {
     setChats((prev) =>
       prev.map((c) => {
@@ -1552,8 +1788,8 @@ export default function App() {
     };
     setFolders((prev) => {
       const next = [...prev, newFolder];
-      if (isSupabaseConfigured(supabaseConfig)) {
-        void pushFoldersToSupabase(supabaseConfig, [newFolder]).catch(() => {});
+      if (supabaseEnabled && authUser?.id) {
+        void pushFoldersToSupabase(supabaseConfig, authUser.id, [newFolder]).catch(() => {});
       }
       return next;
     });
@@ -1565,8 +1801,8 @@ export default function App() {
     setChats((prev) =>
       prev.map((c) => (c.folderId === folderId ? { ...c, folderId: null } : c))
     );
-    if (isSupabaseConfigured(supabaseConfig)) {
-      void deleteFolderFromSupabase(supabaseConfig, folderId).catch(() => {});
+    if (supabaseEnabled && authUser?.id) {
+      void deleteFolderFromSupabase(supabaseConfig, authUser.id, folderId).catch(() => {});
     }
     addToast('info', 'Folder deleted.');
   };
@@ -1582,28 +1818,28 @@ export default function App() {
       updatedAt: now,
     };
     setMemories((prev) => [mem, ...prev]);
-    if (isSupabaseConfigured(supabaseConfig)) {
-      void pushMemoriesToSupabase(supabaseConfig, [mem]).catch(() => {});
+    if (supabaseEnabled && authUser?.id) {
+      void pushMemoriesToSupabase(supabaseConfig, authUser.id, [mem]).catch(() => {});
     }
     addToast('success', 'Memory added.');
   };
 
   const handleUpdateMemory = (memory: MemoryItem) => {
     setMemories((prev) => prev.map((m) => (m.id === memory.id ? memory : m)));
-    if (isSupabaseConfigured(supabaseConfig)) {
-      void pushMemoriesToSupabase(supabaseConfig, [memory]).catch(() => {});
+    if (supabaseEnabled && authUser?.id) {
+      void pushMemoriesToSupabase(supabaseConfig, authUser.id, [memory]).catch(() => {});
     }
   };
 
   const handleDeleteMemory = (id: string) => {
     setMemories((prev) => prev.filter((m) => m.id !== id));
-    if (isSupabaseConfigured(supabaseConfig)) {
-      void deleteMemoryFromSupabase(supabaseConfig, id).catch(() => {});
+    if (supabaseEnabled && authUser?.id) {
+      void deleteMemoryFromSupabase(supabaseConfig, authUser.id, id).catch(() => {});
     }
   };
 
   const handleLoadMachiavelliPrompt = useCallback(async (): Promise<void> => {
-    if (!isSupabaseConfigured(supabaseConfig)) return;
+    if (!supabaseEnabled) return;
     const res = await fetchPersonaPromptFromSupabase(
       supabaseConfig,
       MACHIAVELLI_PERSONA_ID
@@ -1615,7 +1851,7 @@ export default function App() {
         p.id === MACHIAVELLI_PERSONA_ID ? { ...p, systemPrompt: res.systemPrompt } : p
       )
     );
-  }, [supabaseConfig]);
+  }, [supabaseEnabled, supabaseConfig]);
 
   const handleSelectPersona = (persona: PersonaProfile) => {
     setActivePersonaId(persona.id);
@@ -1630,7 +1866,7 @@ export default function App() {
         })
       );
     }
-    if (persona.id === MACHIAVELLI_PERSONA_ID && isSupabaseConfigured(supabaseConfig)) {
+    if (persona.id === MACHIAVELLI_PERSONA_ID && supabaseEnabled) {
       void handleLoadMachiavelliPrompt();
     }
     addToast('info', `Persona: ${persona.name} (Temp ${persona.temperature.toFixed(2)})`);
@@ -1641,8 +1877,8 @@ export default function App() {
     setPersonas((prev) => [...prev, persona]);
     setActivePersonaId(persona.id);
     setAgentSettings((prev) => ({ ...prev, temperature: persona.temperature }));
-    if (isSupabaseConfigured(supabaseConfig)) {
-      void pushPersonasToSupabase(supabaseConfig, [persona]).catch(() => {});
+    if (supabaseEnabled && authUser?.id) {
+      void pushPersonasToSupabase(supabaseConfig, authUser.id, [persona]).catch(() => {});
     }
     addToast('success', `Created persona "${persona.name}".`);
   };
@@ -1650,24 +1886,76 @@ export default function App() {
   const handleDeletePersona = (personaId: string) => {
     setPersonas((prev) => prev.filter((p) => p.id !== personaId));
     if (activePersonaId === personaId) setActivePersonaId('persona-default');
-    if (isSupabaseConfigured(supabaseConfig)) {
-      void deletePersonaFromSupabase(supabaseConfig, personaId).catch(() => {});
+    if (supabaseEnabled && authUser?.id) {
+      void deletePersonaFromSupabase(supabaseConfig, authUser.id, personaId).catch(() => {});
     }
   };
 
   const handleAddSlashCommand = (data: Omit<SlashCommand, 'id'>) => {
     const cmd: SlashCommand = { ...data, id: createId('cmd') };
     setSlashCommands((prev) => [...prev, cmd]);
-    if (isSupabaseConfigured(supabaseConfig)) {
-      void pushSlashCommandsToSupabase(supabaseConfig, [cmd]).catch(() => {});
+    if (supabaseEnabled && authUser?.id) {
+      void pushSlashCommandsToSupabase(supabaseConfig, authUser.id, [cmd]).catch(() => {});
     }
     addToast('success', `Added command ${cmd.trigger}`);
   };
 
   const handleDeleteSlashCommand = (id: string) => {
     setSlashCommands((prev) => prev.filter((c) => c.id !== id));
-    if (isSupabaseConfigured(supabaseConfig)) {
-      void deleteSlashCommandFromSupabase(supabaseConfig, id).catch(() => {});
+    if (supabaseEnabled && authUser?.id) {
+      void deleteSlashCommandFromSupabase(supabaseConfig, authUser.id, id).catch(() => {});
+    }
+  };
+
+  const handleSignOut = async () => {
+    handleStopStreaming();
+    setSettingsOpen(false);
+    setOnboardingOpen(false);
+    await signOutFromSupabase(supabaseConfig);
+    clearLocalUserData();
+    hydratedUserIdRef.current = null;
+    machiavelliLoadedRef.current = false;
+    setAuthUser(null);
+    setChats([]);
+    setActiveChatId(null);
+    setMemories([]);
+    setEndpoints(createDefaultEndpoints());
+    setFolders(BUILTIN_FOLDERS);
+    setPersonas(BUILTIN_PERSONAS);
+    setSlashCommands(BUILTIN_SLASH_COMMANDS);
+    setUsageStats({ ...EMPTY_USAGE_STATS });
+    setOnboardingCompleted(false);
+    setIsLocked(false);
+    addToast('info', 'Signed out cleanly.');
+  };
+
+  const handleCompleteOnboardingWithEndpoint = (endpoint: CustomEndpoint) => {
+    handleSaveEndpoint(endpoint);
+    setOnboardingCompleted(true);
+    setOnboardingOpen(false);
+    if (supabaseEnabled && authUser?.id) {
+      void pushUserSettingsToSupabase(supabaseConfig, authUser.id, {
+        agentSettings,
+        appearance,
+        toolSettings,
+        securitySettings,
+        onboardingCompleted: true,
+      }).catch(() => {});
+    }
+    addToast('success', `Connected "${endpoint.name}" — ready to chat!`);
+  };
+
+  const handleSkipOnboarding = () => {
+    setOnboardingCompleted(true);
+    setOnboardingOpen(false);
+    if (supabaseEnabled && authUser?.id) {
+      void pushUserSettingsToSupabase(supabaseConfig, authUser.id, {
+        agentSettings,
+        appearance,
+        toolSettings,
+        securitySettings,
+        onboardingCompleted: true,
+      }).catch(() => {});
     }
   };
 
@@ -1706,6 +1994,45 @@ export default function App() {
 
   const isBusy = Boolean(streamingMessageId) || isRedesigning;
 
+  // Public Read-Only Shared Chat View (/share/:shareId — zero login required)
+  if (sharedChatId) {
+    return (
+      <SharedChatView
+        shareId={sharedChatId}
+        supabaseConfig={supabaseConfig}
+        onNavigateHome={() => {
+          window.history.pushState({}, '', '/');
+          setCurrentPath('/');
+        }}
+      />
+    );
+  }
+
+  // Supabase Auth Session Gate (strict multi-user isolation)
+  if (supabaseEnabled && authLoading) {
+    return (
+      <div className="min-h-dvh w-full bg-[#131314] text-[#E3E3E3] flex flex-col items-center justify-center gap-3">
+        <SparkleIcon className="w-8 h-8" />
+        <div className="inline-flex items-center gap-2 text-xs text-[#9AA0A6]">
+          <Loader2 className="w-4 h-4 animate-spin text-[#4285F4]" />
+          <span>Loading your workspace...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (supabaseEnabled && !authUser) {
+    return (
+      <AuthScreen
+        supabaseConfig={supabaseConfig}
+        onAuthenticated={(user) => {
+          setAuthUser(user);
+          setAuthLoading(false);
+        }}
+      />
+    );
+  }
+
   // Full-screen PIN Lock gate when enabled
   if (isLocked && securitySettings.pinEnabled && securitySettings.pinHash) {
     return (
@@ -1719,12 +2046,13 @@ export default function App() {
 
   return (
     <div className="h-[100dvh] w-full flex overflow-hidden bg-white dark:bg-[#131314] text-[#1F1F1F] dark:text-[#E3E3E3]">
-      {/* Collapsible Left Sidebar with Folders, Pinning & Full-Text Search */}
+      {/* Collapsible Left Sidebar with Folders, Pinning, Share Links & Account Sign Out */}
       <Sidebar
         chats={chats}
         folders={folders}
         activeChatId={activeChatId}
         activeEndpoint={activeEndpoint}
+        authUser={authUser}
         desktopCollapsed={desktopSidebarCollapsed}
         mobileOpen={mobileSidebarOpen}
         onToggleDesktopCollapse={() => setDesktopSidebarCollapsed((prev) => !prev)}
@@ -1740,6 +2068,8 @@ export default function App() {
         onRenameChat={handleRenameChat}
         onDeleteChat={handleDeleteChat}
         onTogglePinChat={handleTogglePinChat}
+        onToggleShareChat={(id) => void handleToggleShareChat(id)}
+        onCopyShareLink={(chat) => void handleCopyShareLink(chat)}
         onMoveChatToFolder={handleMoveChatToFolder}
         onCreateFolder={handleCreateFolder}
         onDeleteFolder={handleDeleteFolder}
@@ -1747,6 +2077,7 @@ export default function App() {
           setSettingsTab('endpoints');
           setSettingsOpen(true);
         }}
+        onSignOut={() => void handleSignOut()}
       />
 
       {/* Main Chat Column */}

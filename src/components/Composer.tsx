@@ -64,6 +64,7 @@ interface ComposerProps {
   pendingPreview: PendingAgentPreview | null;
   onApprovePreview: (promptToSend: string, useOriginal: boolean) => void;
   onCancelPreview: () => void;
+  onOpenMarketplace?: () => void;
   onToast: (type: 'success' | 'error' | 'info', message: string) => void;
 }
 
@@ -90,6 +91,7 @@ export function Composer({
   pendingPreview,
   onApprovePreview,
   onCancelPreview,
+  onOpenMarketplace,
   onToast,
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -766,6 +768,21 @@ export function Composer({
                                 );
                               })}
                             </div>
+
+                            {onOpenMarketplace && (
+                              <div className="pt-1 border-t border-[#DDE3EA]/80 dark:border-[#333537]/80">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setToolsOpen(false);
+                                    onOpenMarketplace();
+                                  }}
+                                  className="w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-medium text-[#1A73E8] dark:text-[#8AB4F8] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] transition-colors cursor-pointer"
+                                >
+                                  Browse Library →
+                                </button>
+                              </div>
+                            )}
                           </div>
 
                           {/* Quiet Context Meter & Smart Compaction inside popover */}
