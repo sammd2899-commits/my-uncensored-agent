@@ -23,6 +23,11 @@ import {
 } from '../utils/streamParser';
 import { DEFAULT_BALANCED_ASSISTANT_PROMPT, resolveAgentSystemPrompt } from '../utils/storage';
 import { formatAttachmentsForPrompt } from '../utils/fileParser';
+import {
+  capOutputMaxTokens,
+  parseContextWindow,
+  trimMessagesToContextBudget,
+} from '../utils/tokenUtils';
 
 export const DEFAULT_ASSISTANT_SYSTEM_PROMPT = DEFAULT_BALANCED_ASSISTANT_PROMPT;
 
@@ -678,30 +683,35 @@ export async function streamChatCompletion(
     return;
   }
 
-  const conversationMessages: WireMessage[] = history
-    .filter((m) => {
-      if (m.error) return false;
-      if (m.role === 'user') {
-        return Boolean(
-          m.content.trim() || m.promptUsed?.trim() || (m.attachments && m.attachments.length > 0)
-        );
+  // Build clean outgoing history: ONLY clean role + final content (NEVER reasoning or <think> tags)
+  const conversationMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  for (const m of history) {
+    if (m.error) continue;
+    if (m.role === 'user') {
+      const base = m.promptUsed || m.content;
+      const withAttachments = formatAttachmentsForPrompt(base, m.attachments);
+      if (withAttachments.trim()) {
+        conversationMessages.push({ role: 'user', content: withAttachments });
       }
-      // Never send empty assistant turns into chat history (prevents llama.cpp template failures)
-      return m.content.trim().length > 0;
-    })
-    .map((m) => {
-      if (m.role === 'user') {
-        const base = m.promptUsed || m.content;
-        const withAttachments = formatAttachmentsForPrompt(base, m.attachments);
-        return { role: 'user', content: withAttachments };
+    } else {
+      // Defensively strip any <think> blocks so old thinking tokens are NEVER re-sent
+      const cleanAssistantContent = parseThinkTags(m.content).content.trim();
+      if (cleanAssistantContent.length > 0) {
+        conversationMessages.push({ role: 'assistant', content: cleanAssistantContent });
       }
-      return { role: 'assistant', content: m.content };
-    });
+    }
+  }
 
-  const wireMessages: WireMessage[] = [
-    { role: 'system', content: (options.systemPrompt || '').trim() || DEFAULT_ASSISTANT_SYSTEM_PROMPT },
-    ...conversationMessages,
-  ];
+  const effectiveSystemPrompt =
+    (options.systemPrompt || '').trim() || DEFAULT_ASSISTANT_SYSTEM_PROMPT;
+  const contextWindow = parseContextWindow(endpoint.contextLength);
+  const { messages: wireMessages, safeMaxTokens } = trimMessagesToContextBudget({
+    systemPrompt: effectiveSystemPrompt,
+    conversationMessages,
+    contextWindow,
+    maxTokens: capOutputMaxTokens(options.maxTokens, contextWindow),
+  });
+  const effectiveEnableThinking = options.enableThinking === true;
 
   let accumReasoningAcrossRounds = '';
   let forceMinimalPayload = false;
@@ -718,13 +728,13 @@ export async function streamChatCompletion(
         buildPayload(endpoint, modelId, wireMessages, {
           temperature: options.temperature,
           topP: minimal ? undefined : options.topP,
-          maxTokens: options.maxTokens,
+          maxTokens: safeMaxTokens,
           repeatPenalty: minimal ? undefined : options.repeatPenalty,
           enableThinking: minimal
             ? undefined
             : forceDisableThinking
               ? false
-              : options.enableThinking,
+              : effectiveEnableThinking,
           stream: true,
         });
 

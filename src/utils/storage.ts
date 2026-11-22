@@ -63,7 +63,7 @@ export const DEFAULT_AGENT_SETTINGS: AgentModeSettings = {
   topP: 0.95,
   maxTokens: 4096,
   repeatPenalty: 1.05,
-  enableThinking: true,
+  enableThinking: false,
   autoSaveMemories: false,
   kaggleTimerEnabled: true,
 };
@@ -219,7 +219,7 @@ export function createDefaultEndpoints(): CustomEndpoint[] {
       apiMode: 'chat-completions',
       defaultModel: 'huihui-qwen3.8-27b',
       discoveredModels: ['huihui-qwen3.8-27b'],
-      contextLength: '32768',
+      contextLength: '49152',
       apiKey: '',
       useForNewChats: true,
       isFallback: false,

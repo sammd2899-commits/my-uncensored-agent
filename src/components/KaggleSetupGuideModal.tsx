@@ -20,7 +20,7 @@ interface KaggleSetupGuideModalProps {
 const KAGGLE_SETUP_SCRIPT = `import os, glob, time, subprocess, urllib.request
 from datetime import datetime
 
-# 1. Auto-install tools
+# 1. Auto-install pyngrok & download tools if missing
 try:
     from pyngrok import ngrok, conf
 except ImportError:
@@ -30,17 +30,17 @@ except ImportError:
 from kaggle_secrets import UserSecretsClient
 from huggingface_hub import hf_hub_download
 
-# 2. Auto-install official llama.cpp (CUDA)
+# 2. Auto-install official llama.cpp (CUDA) if missing
 llama_bin = os.path.expanduser("~/.local/bin/llama")
 if not os.path.exists(llama_bin):
     print("Installing official llama.cpp (CUDA)...")
     subprocess.run("curl -LsSf https://llama.app/install.sh | sh", shell=True, check=True)
 
-# 3. Auto-download model (~22.4 GB)
+# 3. Auto-download model if missing
 model_dir = "/kaggle/model"
 model_path = f"{model_dir}/Huihui-Qwen3.8-27B-abliterated-Q6_K.gguf"
 if not os.path.exists(model_path):
-    print("Downloading Huihui-Qwen3.8-27B-abliterated-Q6_K.gguf...")
+    print("Downloading Huihui-Qwen3.8-27B-abliterated-Q6_K.gguf (~22.4 GB)...")
     os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
     os.environ["HF_HOME"] = "/kaggle/hf_cache"
     os.makedirs(model_dir, exist_ok=True)
@@ -50,56 +50,95 @@ if not os.path.exists(model_path):
         local_dir=model_dir,
     )
 
-# 4. Stop old processes
+# 4. Stop any old server & ngrok
 subprocess.run(["pkill", "-f", "llama_cpp.server"], check=False)
 subprocess.run(["pkill", "-f", "llama serve"], check=False)
 ngrok.kill()
 time.sleep(2)
 
-# 5. Start llama.cpp server across both T4 GPUs
+# 5. Ensure CUDA libraries are visible
 lib_dirs = glob.glob("/usr/local/lib/python*/dist-packages/nvidia/*/lib") + glob.glob("/usr/local/cuda*/lib64")
 env = os.environ.copy()
 env["LD_LIBRARY_PATH"] = ":".join([d for d in lib_dirs if os.path.isdir(d)]) + ":" + env.get("LD_LIBRARY_PATH", "")
 
+# 6. Start official llama.cpp server with 49K full single-slot context + Q4_0 KV cache
 log_file = open("/kaggle/server.log", "w")
-proc = subprocess.Popen([
+server_cmd = [
     llama_bin, "serve",
     "-m", model_path,
     "-a", "huihui-qwen3.8-27b",
-    "--host", "0.0.0.0", "--port", "8000",
-    "-ngl", "99", "-ts", "1,1", "-c", "32768",
-    "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0",
-    "--jinja", "--reasoning-format", "deepseek",
+    "--host", "0.0.0.0",
+    "--port", "8000",
+    "-ngl", "99",
+    "-ts", "1,1",
+    "-np", "1",
+    "-c", "49152",
+    "-fa", "on",
+    "-ctk", "q4_0",
+    "-ctv", "q4_0",
+    "--jinja",
+    "--reasoning-format", "deepseek",
     "--chat-template-kwargs", '{"enable_thinking": false}',
-], env=env, stdout=log_file, stderr=subprocess.STDOUT)
+]
+proc = subprocess.Popen(server_cmd, env=env, stdout=log_file, stderr=subprocess.STDOUT)
 
-print("Loading model into both T4 GPUs (~1-2 minutes)...")
+# 7. Wait for model to load
+print("Loading model into both T4 GPUs with 49K context (~1-2 minutes)...")
+ready = False
 for _ in range(90):
     if proc.poll() is not None:
-        print("\\n".join(open("/kaggle/server.log").read().splitlines()[-25:]))
-        raise RuntimeError("Server failed to start.")
+        print("Server exited early! Last 30 lines of /kaggle/server.log:")
+        print("\\n".join(open("/kaggle/server.log").read().splitlines()[-30:]))
+        raise RuntimeError("llama serve failed to start.")
     try:
-        with urllib.request.urlopen("http://127.0.0.1:8000/v1/models", timeout=2) as r:
-            if r.status == 200:
+        with urllib.request.urlopen("http://127.0.0.1:8000/v1/models", timeout=2) as resp:
+            if resp.status == 200:
+                print("Local server ready! Models:", resp.read().decode())
+                ready = True
                 break
     except Exception:
         time.sleep(2)
 
-# 6. Start Ngrok tunnel
-conf.get_default().auth_token = UserSecretsClient().get_secret("NGROK_AUTHTOKEN")
-public_url = ngrok.connect(8000, "http").public_url.replace("http://", "https://")
+if not ready:
+    print("Timed out waiting for server. Last 30 lines of /kaggle/server.log:")
+    print("\\n".join(open("/kaggle/server.log").read().splitlines()[-30:]))
+    raise TimeoutError("Server did not respond in time.")
 
-print("\\n" + "=" * 45, flush=True)
+# 8. Open Ngrok tunnel
+ngrok_token = UserSecretsClient().get_secret("NGROK_AUTHTOKEN")
+conf.get_default().auth_token = ngrok_token
+tunnel = ngrok.connect(8000, "http")
+public_url = tunnel.public_url.replace("http://", "https://")
+
+print("\\n" + "=" * 50, flush=True)
+print("NEW HERMES / WEBSITE SETTINGS:", flush=True)
 print(f"Base URL : {public_url}/v1", flush=True)
 print("Model ID : huihui-qwen3.8-27b", flush=True)
 print("API Key  : lm-studio", flush=True)
-print("=" * 45, flush=True)
+print("Context  : 49152 (Website) | 65536 (Hermes)", flush=True)
+print("=" * 50, flush=True)
 
-# 7. Auto keep-alive for 2 hours
-for m in range(1, 121):
-    time.sleep(60)
-    if m % 5 == 0:
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] Active | {120 - m} min left", flush=True)`;
+# 9. Keep Kaggle session active for 2 hours (120 minutes) without touching server or URL
+KEEP_ALIVE_MINUTES = 120
+print(f"\\nKeep-alive active for {KEEP_ALIVE_MINUTES} minutes. (Click Stop ■ anytime to end early.)", flush=True)
+
+try:
+    for minute in range(1, KEEP_ALIVE_MINUTES + 1):
+        time.sleep(60)
+        if proc.poll() is not None:
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] Warning: llama server stopped unexpectedly.", flush=True)
+            break
+        if minute % 5 == 0:
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:8000/v1/models", timeout=5) as r:
+                    status = f"OK ({r.status})"
+            except Exception as e:
+                status = f"Check error: {e}"
+            remaining = KEEP_ALIVE_MINUTES - minute
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] Server: {status} | {remaining} min left", flush=True)
+    print("\\n2-hour keep-alive finished. Server is still up until Kaggle's idle timeout.", flush=True)
+except KeyboardInterrupt:
+    print("\\nKeep-alive stopped manually. (Server & Ngrok URL are still running until you stop the Kaggle session.)", flush=True)`;
 
 async function copyToClipboard(text: string): Promise<boolean> {
   try {
@@ -493,7 +532,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     </h3>
                     <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
                       Wait ~1–2 minutes for Kaggle to print your connection block, then close this guide,
-                      paste the three values into the Custom Endpoints form, and click{' '}
+                      paste the four values (URL, Model ID, API Key, and Context <code className="font-mono text-[#E3E3E3]">49152</code>) into the Custom Endpoints form, and click{' '}
                       <strong className="text-[#E3E3E3] font-medium">Test</strong> followed by{' '}
                       <strong className="text-[#E3E3E3] font-medium">Save</strong>.
                     </p>
@@ -558,6 +597,33 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                       className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
                     >
                       {copiedKey === 'apiKey' ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-400" />
+                          <span className="text-emerald-400">Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3 text-[#9AA0A6]" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <div className="text-[0.6875rem] text-[#9AA0A6]">Context Length</div>
+                      <div className="text-xs font-mono text-[#E3E3E3] truncate mt-0.5">
+                        49152
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy('contextLength', '49152')}
+                      aria-label="Copy Context Length 49152"
+                      className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
+                    >
+                      {copiedKey === 'contextLength' ? (
                         <>
                           <Check className="w-3 h-3 text-emerald-400" />
                           <span className="text-emerald-400">Copied</span>

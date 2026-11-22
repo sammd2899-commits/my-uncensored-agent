@@ -229,12 +229,51 @@ test('cryptoUtils hashes/verifies PINs and round-trips AES-GCM encrypted backups
   await assert.rejects(() => decryptBackupJson(encrypted, 'wrong-passphrase'));
 });
 
-test('tokenUtils estimates tokens and parses context window cleanly', async () => {
-  const { estimateChatTokens, formatTokenCount, parseContextWindow } = await import('./tokenUtils');
+test('tokenUtils estimates tokens, parses 49K context window, caps max_tokens, and trims history safely', async () => {
+  const {
+    capOutputMaxTokens,
+    estimateChatTokens,
+    formatTokenCount,
+    parseContextWindow,
+    trimMessagesToContextBudget,
+  } = await import('./tokenUtils');
+  const { DEFAULT_AGENT_SETTINGS } = await import('./storage');
+
+  assert.equal(DEFAULT_AGENT_SETTINGS.enableThinking, false);
   assert.equal(parseContextWindow('32768'), 32768);
-  assert.equal(parseContextWindow('Auto'), 32768);
+  assert.equal(parseContextWindow('49152'), 49152);
+  assert.equal(parseContextWindow('Auto'), 49152);
+  assert.equal(parseContextWindow(''), 49152);
   assert.equal(formatTokenCount(4200), '4.2k');
   assert.equal(formatTokenCount(850), '850');
+
+  // max_tokens never exceeds 4096 or full context window
+  assert.equal(capOutputMaxTokens(49152, 49152), 4096);
+  assert.equal(capOutputMaxTokens(2048, 49152), 2048);
+  assert.equal(capOutputMaxTokens(4096, 4096), 1024);
+
+  // Trims oldest middle messages when exceeding 85% of context limit, always keeping system + latest user message
+  const bigChunk = 'x'.repeat(2800); // ~800 tokens each at chars/3.5
+  const trimmed = trimMessagesToContextBudget({
+    systemPrompt: 'System instructions + memories',
+    conversationMessages: [
+      { role: 'user', content: `old-1 ${bigChunk}` },
+      { role: 'assistant', content: `old-a1 ${bigChunk}` },
+      { role: 'user', content: `old-2 ${bigChunk}` },
+      { role: 'assistant', content: `old-a2 ${bigChunk}` },
+      { role: 'user', content: 'Latest user prompt that must survive' },
+    ],
+    contextWindow: 3000,
+    maxTokens: 1000,
+  });
+  assert.ok(trimmed.droppedCount >= 2);
+  assert.equal(trimmed.messages[0].role, 'system');
+  assert.equal(trimmed.messages[trimmed.messages.length - 1].role, 'user');
+  assert.equal(
+    trimmed.messages[trimmed.messages.length - 1].content,
+    'Latest user prompt that must survive'
+  );
+  assert.ok(trimmed.estimatedTotalTokens <= Math.floor(3000 * 0.85));
 
   const tokens = estimateChatTokens({
     messages: [

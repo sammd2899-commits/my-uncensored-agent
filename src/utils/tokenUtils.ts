@@ -1,21 +1,102 @@
 import type { ChatMessage, MemoryItem } from '../types';
 
+export const DEFAULT_CONTEXT_WINDOW = 49152;
+export const SAFE_MAX_OUTPUT_TOKENS = 4096;
+export const DEFAULT_CONTEXT_BUDGET_RATIO = 0.85;
+
 /**
- * Lightweight token estimator (~4 chars per token + per-message framing overhead)
- * tuned for local llama.cpp / Qwen / Llama context budgeting.
+ * Lightweight token estimator (~3.5 chars per token, conservative for Qwen/Llama)
+ * tuned for local llama.cpp context budgeting so prompts never overflow.
  */
 export function estimateTokens(text: string): number {
   if (!text) return 0;
-  return Math.max(1, Math.ceil(text.length / 4));
+  return Math.max(1, Math.ceil(text.length / 3.5));
 }
 
 export function parseContextWindow(contextLength?: string): number {
-  if (!contextLength) return 32768;
+  if (!contextLength) return DEFAULT_CONTEXT_WINDOW;
   const cleaned = contextLength.trim().toLowerCase();
-  if (!cleaned || cleaned === 'auto') return 32768;
+  if (!cleaned || cleaned === 'auto') return DEFAULT_CONTEXT_WINDOW;
   const numeric = Number(cleaned.replace(/[^0-9]/g, ''));
-  if (!Number.isFinite(numeric) || numeric < 512) return 32768;
+  if (!Number.isFinite(numeric) || numeric < 512) return DEFAULT_CONTEXT_WINDOW;
   return numeric;
+}
+
+/**
+ * Caps outgoing `max_tokens` to 2048–4096 (and never equal to the full context window)
+ * so generation budget cannot trigger `Context size has been exceeded`.
+ */
+export function capOutputMaxTokens(requestedMaxTokens: number, contextWindow: number): number {
+  const raw =
+    Number.isFinite(requestedMaxTokens) && requestedMaxTokens > 0
+      ? Math.floor(requestedMaxTokens)
+      : 2048;
+  const proportionalCap = Math.max(512, Math.floor(contextWindow * 0.25));
+  const hardCap = Math.min(SAFE_MAX_OUTPUT_TOKENS, proportionalCap);
+  return Math.max(256, Math.min(raw, hardCap));
+}
+
+export interface TrimmableWireMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+/**
+ * Estimates total tokens (`systemPrompt + history + maxTokens`) using `Math.ceil(chars / 3.5)`.
+ * When total exceeds 85% of the endpoint's context window, drops the oldest middle messages
+ * while ALWAYS preserving the `system` message and the latest user message.
+ */
+export function trimMessagesToContextBudget(params: {
+  systemPrompt: string;
+  conversationMessages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  contextWindow: number;
+  maxTokens: number;
+  budgetRatio?: number;
+}): {
+  messages: TrimmableWireMessage[];
+  safeMaxTokens: number;
+  droppedCount: number;
+  estimatedTotalTokens: number;
+} {
+  const safeMaxTokens = capOutputMaxTokens(params.maxTokens, params.contextWindow);
+  const budget = Math.floor(params.contextWindow * (params.budgetRatio ?? DEFAULT_CONTEXT_BUDGET_RATIO));
+  const systemMsg: TrimmableWireMessage = { role: 'system', content: params.systemPrompt };
+  const systemTokens = estimateTokens(params.systemPrompt) + 8;
+
+  const working = params.conversationMessages.map((m) => ({
+    role: m.role,
+    content: m.content,
+    tokens: estimateTokens(m.content) + 8,
+  }));
+
+  let historyTokens = working.reduce((sum, m) => sum + m.tokens, 0);
+  let droppedCount = 0;
+
+  while (working.length > 1 && systemTokens + historyTokens + safeMaxTokens > budget) {
+    const removed = working.shift();
+    if (removed) {
+      historyTokens -= removed.tokens;
+      droppedCount += 1;
+    }
+    // Keep clean user/assistant turn alternation by dropping an orphaned leading assistant turn
+    if (working.length > 1 && working[0].role === 'assistant') {
+      const orphan = working.shift();
+      if (orphan) {
+        historyTokens -= orphan.tokens;
+        droppedCount += 1;
+      }
+    }
+  }
+
+  return {
+    messages: [
+      systemMsg,
+      ...working.map(({ role, content }) => ({ role, content })),
+    ],
+    safeMaxTokens,
+    droppedCount,
+    estimatedTotalTokens: systemTokens + historyTokens + safeMaxTokens,
+  };
 }
 
 export function estimateChatTokens(params: {
