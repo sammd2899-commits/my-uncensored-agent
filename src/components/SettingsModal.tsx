@@ -89,6 +89,7 @@ interface SettingsModalProps {
   onClose: () => void;
   onSaveEndpoint: (endpoint: CustomEndpoint) => void;
   onDeleteEndpoint: (endpointId: string) => void;
+  onRestoreDefaultQwen: () => void;
   onSelectEndpoint: (endpointId: string) => void;
   onResetKaggleTimer: () => void;
   onUpdateAgentSettings: (next: AgentModeSettings) => void;
@@ -234,6 +235,7 @@ export function SettingsModal({
   onClose,
   onSaveEndpoint,
   onDeleteEndpoint,
+  onRestoreDefaultQwen,
   onSelectEndpoint,
   onResetKaggleTimer,
   onUpdateAgentSettings,
@@ -665,6 +667,7 @@ export function SettingsModal({
                     onResetKaggleTimer={onResetKaggleTimer}
                     onSaveEndpoint={onSaveEndpoint}
                     onDeleteEndpoint={onDeleteEndpoint}
+                    onRestoreDefaultQwen={onRestoreDefaultQwen}
                     onSelectEndpoint={onSelectEndpoint}
                     onToast={onToast}
                   />

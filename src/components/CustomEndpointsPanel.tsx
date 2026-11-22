@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
+  AlertTriangle,
   BookOpen,
   CheckCircle2,
   ClipboardPaste,
@@ -13,10 +15,12 @@ import {
   Save,
   Timer,
   Trash2,
+  X,
   Zap,
 } from 'lucide-react';
 import type { ApiMode, CustomEndpoint, EndpointStatus, ImageSizeOption } from '../types';
 import { normalizeEndpointUrl, slugifyProviderId } from '../utils/endpointUtils';
+import { isPrimaryQwenEndpoint, PRIMARY_QWEN_PROVIDER_ID } from '../utils/storage';
 import { testEndpointConnection } from '../services/apiClient';
 import { KaggleSetupGuideModal } from './KaggleSetupGuideModal';
 
@@ -104,6 +108,7 @@ interface CustomEndpointsPanelProps {
   onResetKaggleTimer: () => void;
   onSaveEndpoint: (endpoint: CustomEndpoint) => void;
   onDeleteEndpoint: (endpointId: string) => void;
+  onRestoreDefaultQwen: () => void;
   onSelectEndpoint: (endpointId: string) => void;
   onToast: (type: 'success' | 'error' | 'info', message: string) => void;
 }
@@ -120,6 +125,7 @@ export function CustomEndpointsPanel({
   onResetKaggleTimer,
   onSaveEndpoint,
   onDeleteEndpoint,
+  onRestoreDefaultQwen,
   onSelectEndpoint,
   onToast,
 }: CustomEndpointsPanelProps) {
@@ -139,7 +145,27 @@ export function CustomEndpointsPanel({
   const [formError, setFormError] = useState<string | null>(null);
   const [timerNow, setTimerNow] = useState(() => Date.now());
   const [isGuideOpen, setIsGuideOpen] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState<{
+    endpoint: CustomEndpoint;
+    step: 1 | 2;
+  } | null>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
+  const pendingSelectPrimaryRef = useRef(false);
+
+  const hasPrimaryQwen = endpoints.some((ep) => isPrimaryQwenEndpoint(ep));
+
+  useEffect(() => {
+    if (!deleteConfirm) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setDeleteConfirm(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [deleteConfirm]);
 
   useEffect(() => {
     if (!kaggleTimerEnabled || !lastSuccessAt) return;
@@ -148,8 +174,18 @@ export function CustomEndpointsPanel({
     return () => window.clearInterval(id);
   }, [kaggleTimerEnabled, lastSuccessAt]);
 
-  // Sync if selected endpoint was deleted externally
+  // Sync if selected endpoint was deleted externally, or when primary endpoint is restored
   useEffect(() => {
+    if (pendingSelectPrimaryRef.current) {
+      const primary = endpoints.find((ep) => isPrimaryQwenEndpoint(ep));
+      if (primary) {
+        pendingSelectPrimaryRef.current = false;
+        setForm(formFromEndpoint(primary));
+        setTestBanner(null);
+        setFormError(null);
+        return;
+      }
+    }
     if (form.id && !endpoints.some((ep) => ep.id === form.id)) {
       const next = endpoints[0];
       setForm(next ? formFromEndpoint(next) : createBlankForm());
@@ -260,7 +296,7 @@ export function CustomEndpointsPanel({
 
     const name = form.name.trim();
     const cleanedUrl = normalizeEndpointUrl(form.url);
-    const providerId = slugifyProviderId(form.providerId || name);
+    let providerId = slugifyProviderId(form.providerId || name);
 
     if (!name) {
       setFormError('Endpoint Name is required.');
@@ -269,6 +305,15 @@ export function CustomEndpointsPanel({
     if (!cleanedUrl) {
       setFormError('Endpoint URL is required.');
       return;
+    }
+
+    // Never let "+ Add Endpoint" accidentally overwrite the Primary Kaggle Qwen 27B providerId
+    if (
+      !form.id &&
+      providerId === PRIMARY_QWEN_PROVIDER_ID &&
+      endpoints.some((ep) => isPrimaryQwenEndpoint(ep))
+    ) {
+      providerId = `${PRIMARY_QWEN_PROVIDER_ID}-${Math.random().toString(36).slice(2, 6)}`;
     }
 
     const endpointId = form.id || `ep-${providerId || Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -347,6 +392,7 @@ export function CustomEndpointsPanel({
             {endpoints.map((ep) => {
               const isSelected = form.id === ep.id;
               const isActive = ep.id === activeEndpointId;
+              const isPrimary = isPrimaryQwenEndpoint(ep);
 
               return (
                 <div
@@ -368,6 +414,11 @@ export function CustomEndpointsPanel({
                       <span className="text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
                         {ep.name}
                       </span>
+                      {isPrimary && (
+                        <span className="px-2 py-0.5 rounded-md text-[0.75rem] font-medium bg-[#4285F4]/12 text-[#1A73E8] dark:text-[#8AB4F8] border border-[#4285F4]/25 shrink-0">
+                          Primary
+                        </span>
+                      )}
                       <span className="text-[0.8125rem] text-[#5F6368] dark:text-[#9AA0A6] shrink-0">
                         · {statusText(ep.status)}
                       </span>
@@ -388,7 +439,7 @@ export function CustomEndpointsPanel({
                       )}
                     </div>
                     <div className="text-[0.875rem] font-mono text-[#5F6368] dark:text-[#9AA0A6] truncate mt-0.5 pl-4">
-                      {ep.url}
+                      {ep.url.trim() ? ep.url : 'Paste your Kaggle Ngrok URL'}
                     </div>
                   </button>
 
@@ -416,10 +467,16 @@ export function CustomEndpointsPanel({
                       </button>
                     )}
 
-                    {endpoints.length > 1 && (
+                    {(isPrimary || endpoints.length > 1) && (
                       <button
                         type="button"
-                        onClick={() => onDeleteEndpoint(ep.id)}
+                        onClick={() => {
+                          if (isPrimary) {
+                            setDeleteConfirm({ endpoint: ep, step: 1 });
+                          } else {
+                            onDeleteEndpoint(ep.id);
+                          }
+                        }}
                         aria-label={`Delete endpoint ${ep.name}`}
                         className="h-9 w-9 rounded-lg flex items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
                       >
@@ -866,6 +923,120 @@ export function CustomEndpointsPanel({
           </div>
         );
       })()}
+      {/* Restore Default Qwen 27B Footer Action */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <span className="text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6]">
+          {hasPrimaryQwen
+            ? 'Primary starter endpoint (Kaggle Qwen 27B) is active in your list.'
+            : 'Deleted the primary Qwen 27B endpoint? Restore it anytime in one click.'}
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            const existingPrimary = endpoints.find((ep) => isPrimaryQwenEndpoint(ep));
+            if (existingPrimary) {
+              handleSelectForEdit(existingPrimary, false);
+            } else {
+              pendingSelectPrimaryRef.current = true;
+            }
+            onRestoreDefaultQwen();
+          }}
+          className="h-9 px-3.5 rounded-xl bg-transparent hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[0.875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+        >
+          <RotateCcw className="w-3.5 h-3.5 text-[#4285F4]" />
+          <span>Restore Default Qwen 27B</span>
+        </button>
+      </div>
+
+      {/* 2-Step Delete Confirmation Modal for Primary Kaggle Qwen 27B */}
+      {deleteConfirm &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={() => setDeleteConfirm(null)}
+            className="fixed inset-0 z-[90] bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="delete-primary-ep-title"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] shadow-2xl overflow-hidden"
+            >
+              <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3">
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                      deleteConfirm.step === 2
+                        ? 'bg-rose-500/15 text-rose-500'
+                        : 'bg-amber-500/15 text-amber-500'
+                    }`}
+                  >
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3
+                      id="delete-primary-ep-title"
+                      className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]"
+                    >
+                      {deleteConfirm.step === 1
+                        ? 'Delete Primary Endpoint (Kaggle Qwen 27B)?'
+                        : 'Are you 100% sure?'}
+                    </h3>
+                    <p className="text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1.5 leading-relaxed">
+                      {deleteConfirm.step === 1
+                        ? 'You usually only need to update its Ngrok URL.'
+                        : 'This will remove your primary Qwen 3.8 27B configuration.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirm(null)}
+                  aria-label="Cancel deletion"
+                  className="h-8 w-8 rounded-lg flex items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#F0F4F9] dark:hover:bg-[#282A2C] shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 px-5 py-4 mt-1 border-t border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/50 dark:bg-[#131314]/60">
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirm(null)}
+                  className="h-10 px-4 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                {deleteConfirm.step === 1 ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeleteConfirm((prev) => (prev ? { ...prev, step: 2 } : null))
+                    }
+                    className="h-10 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[0.9375rem] font-medium transition-colors cursor-pointer"
+                  >
+                    Continue
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = deleteConfirm.endpoint.id;
+                      setDeleteConfirm(null);
+                      onDeleteEndpoint(targetId);
+                    }}
+                    className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[0.9375rem] font-medium transition-colors cursor-pointer"
+                  >
+                    Yes, Delete Permanently
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
       <KaggleSetupGuideModal open={isGuideOpen} onClose={() => setIsGuideOpen(false)} />
     </div>
   );

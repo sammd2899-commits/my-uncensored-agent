@@ -209,24 +209,50 @@ export const BUILTIN_SLASH_COMMANDS: SlashCommand[] = [
   },
 ];
 
+export const PRIMARY_QWEN_PROVIDER_ID = 'kaggle-qwen-27b';
+export const PRIMARY_QWEN_ENDPOINT_ID = 'ep-kaggle-qwen-27b';
+
+export function isPrimaryQwenEndpoint(ep: Pick<CustomEndpoint, 'providerId'> | null | undefined): boolean {
+  return Boolean(ep && ep.providerId === PRIMARY_QWEN_PROVIDER_ID);
+}
+
+export function createPrimaryQwenEndpoint(useForNewChats = true): CustomEndpoint {
+  return {
+    id: PRIMARY_QWEN_ENDPOINT_ID,
+    name: 'Kaggle Qwen 27B',
+    providerId: PRIMARY_QWEN_PROVIDER_ID,
+    url: '',
+    apiMode: 'chat-completions',
+    defaultModel: 'huihui-qwen3.8-27b',
+    discoveredModels: ['huihui-qwen3.8-27b'],
+    contextLength: '49152',
+    apiKey: 'lm-studio',
+    useForNewChats,
+    isFallback: false,
+    discoverModels: true,
+    status: 'untested',
+  };
+}
+
 export function createDefaultEndpoints(): CustomEndpoint[] {
-  return [
-    {
-      id: 'ep-kaggle-qwen-27b',
-      name: 'Kaggle Qwen 27B',
-      providerId: 'kaggle-qwen-27b',
-      url: 'https://your-tunnel.ngrok-free.app/v1',
-      apiMode: 'chat-completions',
-      defaultModel: 'huihui-qwen3.8-27b',
-      discoveredModels: ['huihui-qwen3.8-27b'],
-      contextLength: '49152',
-      apiKey: '',
-      useForNewChats: true,
-      isFallback: false,
-      discoverModels: true,
-      status: 'untested',
-    },
-  ];
+  return [createPrimaryQwenEndpoint(true)];
+}
+
+/**
+ * Ensures the primary starter "Kaggle Qwen 27B" endpoint exists unless the user
+ * explicitly double-confirmed deleting it in this account. Never overwrites an
+ * existing `kaggle-qwen-27b` endpoint or its saved URL.
+ */
+export function ensurePrimaryQwenEndpoint(
+  endpoints: CustomEndpoint[],
+  primaryQwenDeleted = false
+): CustomEndpoint[] {
+  if (primaryQwenDeleted) return endpoints;
+  if (endpoints.some((ep) => ep.providerId === PRIMARY_QWEN_PROVIDER_ID)) {
+    return endpoints;
+  }
+  const hasOtherDefault = endpoints.some((ep) => ep.useForNewChats);
+  return [createPrimaryQwenEndpoint(!hasOtherDefault), ...endpoints];
 }
 
 function safeReadJson<T>(key: string, fallback: T): T {
@@ -248,11 +274,13 @@ function safeWriteJson(key: string, value: unknown): void {
 }
 
 export function loadEndpoints(): CustomEndpoint[] {
+  const storedAgent = safeReadJson<Partial<AgentModeSettings>>(STORAGE_KEYS.AGENT_SETTINGS, {});
+  const primaryDeleted = Boolean(storedAgent.primaryQwenDeleted);
   const stored = safeReadJson<CustomEndpoint[] | null>(STORAGE_KEYS.ENDPOINTS, null);
   if (!Array.isArray(stored) || stored.length === 0) {
-    return createDefaultEndpoints();
+    return primaryDeleted ? [] : createDefaultEndpoints();
   }
-  return stored;
+  return ensurePrimaryQwenEndpoint(stored, primaryDeleted);
 }
 
 export function saveEndpoints(endpoints: CustomEndpoint[]): void {

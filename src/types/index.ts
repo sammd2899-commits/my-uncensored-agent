@@ -43,6 +43,7 @@ export interface AgentModeSettings {
   enableThinking: boolean;
   autoSaveMemories: boolean;
   kaggleTimerEnabled: boolean;
+  primaryQwenDeleted?: boolean;
 }
 
 export type ThemeMode = 'dark' | 'light';

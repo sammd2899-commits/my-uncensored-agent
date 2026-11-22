@@ -596,5 +596,62 @@ test('image generation endpoint URLs, flexible response parsing, and lightweight
   assert.equal(parseGeneratedImageMarker('Just a normal text reply'), null);
 });
 
+test('primary Kaggle Qwen 27B endpoint defaults and safeguard helper preserve user URLs and respect explicit deletion', async () => {
+  const {
+    PRIMARY_QWEN_PROVIDER_ID,
+    createDefaultEndpoints,
+    ensurePrimaryQwenEndpoint,
+    isPrimaryQwenEndpoint,
+  } = await import('./storage');
+
+  const defaults = createDefaultEndpoints();
+  assert.equal(defaults.length, 1);
+  const qwen = defaults[0];
+  assert.equal(qwen.name, 'Kaggle Qwen 27B');
+  assert.equal(qwen.providerId, PRIMARY_QWEN_PROVIDER_ID);
+  assert.equal(qwen.url, '');
+  assert.equal(qwen.apiMode, 'chat-completions');
+  assert.equal(qwen.defaultModel, 'huihui-qwen3.8-27b');
+  assert.equal(qwen.contextLength, '49152');
+  assert.equal(qwen.apiKey, 'lm-studio');
+  assert.equal(qwen.useForNewChats, true);
+  assert.equal(qwen.discoverModels, true);
+  assert.equal(isPrimaryQwenEndpoint(qwen), true);
+
+  // Never overwrites an already-saved URL on kaggle-qwen-27b
+  const withSavedUrl = [{ ...qwen, url: 'https://live-tunnel.ngrok-free.app/v1' }];
+  const preserved = ensurePrimaryQwenEndpoint(withSavedUrl, false);
+  assert.equal(preserved.length, 1);
+  assert.equal(preserved[0].url, 'https://live-tunnel.ngrok-free.app/v1');
+
+  // Auto-prepends primary endpoint when missing and user did not delete it (sets useForNewChats: false if another default exists)
+  const imageOnly = [
+    {
+      id: 'ep-img',
+      name: 'Qwen Image',
+      providerId: 'qwen-image',
+      url: 'https://img.ngrok-free.app/v1',
+      apiMode: 'image-generation' as const,
+      defaultModel: 'qwen-image-2.1-turbo',
+      discoveredModels: [],
+      contextLength: 'Auto',
+      defaultImageSize: '1024x1024' as const,
+      apiKey: 'lm-studio',
+      useForNewChats: true,
+      discoverModels: true,
+      status: 'untested' as const,
+    },
+  ];
+  const ensured = ensurePrimaryQwenEndpoint(imageOnly, false);
+  assert.equal(ensured.length, 2);
+  assert.equal(ensured[0].providerId, PRIMARY_QWEN_PROVIDER_ID);
+  assert.equal(ensured[0].useForNewChats, false);
+
+  // Respects double-confirmed deletion flag
+  const afterConfirmedDelete = ensurePrimaryQwenEndpoint(imageOnly, true);
+  assert.equal(afterConfirmedDelete.length, 1);
+  assert.equal(afterConfirmedDelete[0].providerId, 'qwen-image');
+});
+
 
 

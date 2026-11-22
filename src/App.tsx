@@ -34,6 +34,9 @@ import {
   MACHIAVELLI_PERSONA_ID,
   clearLocalUserData,
   createDefaultEndpoints,
+  createPrimaryQwenEndpoint,
+  ensurePrimaryQwenEndpoint,
+  isPrimaryQwenEndpoint,
   loadActiveChatId,
   loadActivePersonaId,
   loadAgentSettings,
@@ -326,18 +329,17 @@ export default function App() {
       if (!res.ok) return;
 
       const d = res.data;
-      if (d.endpoints && d.endpoints.length > 0) {
-        setEndpoints(d.endpoints);
-        const preferred = d.endpoints.find((e) => e.useForNewChats) ?? d.endpoints[0];
-        if (preferred) {
-          setSelectedEndpointId(preferred.id);
-          setSelectedModelId(preferred.defaultModel || preferred.discoveredModels[0] || '');
-        }
+      const primaryDeleted = Boolean(d.agentSettings?.primaryQwenDeleted);
+      const ensuredEndpoints = ensurePrimaryQwenEndpoint(d.endpoints ?? [], primaryDeleted);
+      setEndpoints(ensuredEndpoints);
+      const preferred =
+        ensuredEndpoints.find((e) => e.useForNewChats) ?? ensuredEndpoints[0];
+      if (preferred) {
+        setSelectedEndpointId(preferred.id);
+        setSelectedModelId(preferred.defaultModel || preferred.discoveredModels[0] || '');
       } else {
-        const freshDefaults = createDefaultEndpoints();
-        setEndpoints(freshDefaults);
-        setSelectedEndpointId(freshDefaults[0]?.id ?? '');
-        setSelectedModelId(freshDefaults[0]?.defaultModel ?? '');
+        setSelectedEndpointId('');
+        setSelectedModelId('');
       }
 
       if (d.folders && d.folders.length > 0) {
@@ -633,19 +635,82 @@ export default function App() {
   };
 
   const handleDeleteEndpoint = (endpointId: string) => {
+    const target = endpoints.find((ep) => ep.id === endpointId);
+    const deletingPrimary = isPrimaryQwenEndpoint(target);
+    if (!deletingPrimary && endpoints.length <= 1) return;
+
     setEndpoints((prev) => {
-      if (prev.length <= 1) return prev;
+      if (!deletingPrimary && prev.length <= 1) return prev;
       const next = prev.filter((ep) => ep.id !== endpointId);
-      if (endpointId === selectedEndpointId && next[0]) {
-        setSelectedEndpointId(next[0].id);
-        setSelectedModelId(next[0].defaultModel || '');
+      if (endpointId === selectedEndpointId) {
+        if (next[0]) {
+          setSelectedEndpointId(next[0].id);
+          setSelectedModelId(next[0].defaultModel || '');
+        } else {
+          setSelectedEndpointId('');
+          setSelectedModelId('');
+        }
       }
       if (supabaseEnabled && authUser?.id) {
         void deleteEndpointFromSupabase(supabaseConfig, authUser.id, endpointId).catch(() => {});
       }
       return next;
     });
-    addToast('info', 'Endpoint removed.');
+
+    if (deletingPrimary) {
+      const nextAgentSettings = { ...agentSettings, primaryQwenDeleted: true };
+      setAgentSettings(nextAgentSettings);
+      if (supabaseEnabled && authUser?.id) {
+        void pushUserSettingsToSupabase(supabaseConfig, authUser.id, {
+          agentSettings: nextAgentSettings,
+          appearance,
+          toolSettings,
+          securitySettings,
+          onboardingCompleted,
+        }).catch(() => {});
+      }
+    }
+    addToast('info', deletingPrimary ? 'Primary endpoint (Kaggle Qwen 27B) removed.' : 'Endpoint removed.');
+  };
+
+  const handleRestoreDefaultQwen = () => {
+    if (agentSettings.primaryQwenDeleted) {
+      const nextAgentSettings = { ...agentSettings, primaryQwenDeleted: false };
+      setAgentSettings(nextAgentSettings);
+      if (supabaseEnabled && authUser?.id) {
+        void pushUserSettingsToSupabase(supabaseConfig, authUser.id, {
+          agentSettings: nextAgentSettings,
+          appearance,
+          toolSettings,
+          securitySettings,
+          onboardingCompleted,
+        }).catch(() => {});
+      }
+    }
+
+    const existing = endpoints.find((ep) => isPrimaryQwenEndpoint(ep));
+    if (existing) {
+      setSelectedEndpointId(existing.id);
+      if (existing.defaultModel) setSelectedModelId(existing.defaultModel);
+      addToast('info', 'Kaggle Qwen 27B is already in your endpoints.');
+      return;
+    }
+
+    const hasOtherDefault = endpoints.some((ep) => ep.useForNewChats);
+    const restored = createPrimaryQwenEndpoint(!hasOtherDefault);
+    setEndpoints((prev) => {
+      if (prev.some((ep) => isPrimaryQwenEndpoint(ep))) return prev;
+      const next = [restored, ...prev];
+      if (supabaseEnabled && authUser?.id) {
+        void pushEndpointsToSupabase(supabaseConfig, authUser.id, next).catch(() => {});
+      }
+      return next;
+    });
+    if (!selectedEndpointId || !hasOtherDefault) {
+      setSelectedEndpointId(restored.id);
+      setSelectedModelId(restored.defaultModel);
+    }
+    addToast('success', 'Restored default Kaggle Qwen 27B endpoint.');
   };
 
   const markEndpointStatus = useCallback(
@@ -2442,6 +2507,7 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onSaveEndpoint={handleSaveEndpoint}
         onDeleteEndpoint={handleDeleteEndpoint}
+        onRestoreDefaultQwen={handleRestoreDefaultQwen}
         onSelectEndpoint={(epId) => {
           const ep = endpoints.find((e) => e.id === epId);
           if (ep) {
