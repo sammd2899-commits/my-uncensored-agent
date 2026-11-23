@@ -739,7 +739,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     </h3>
                     <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
                       Wait ~1–2 minutes for Kaggle to print your connection block, then close this guide,
-                      paste the four values (URL, Model ID, API Key, and Context <code className="font-mono text-[#E3E3E3]">49152</code>) into the Custom Endpoints form, and click{' '}
+                      enter the values below (API Mode <code className="font-mono text-[#E3E3E3]">Chat Completions</code>, URL, Model ID, Context <code className="font-mono text-[#E3E3E3]">49152</code>, and API Key) into the Custom Endpoints form, and click{' '}
                       <strong className="text-[#E3E3E3] font-medium">Test</strong> followed by{' '}
                       <strong className="text-[#E3E3E3] font-medium">Save</strong>.
                     </p>
@@ -765,7 +765,34 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
 
                   <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
                     <div className="min-w-0">
-                      <div className="text-[0.6875rem] text-[#9AA0A6]">Default Model</div>
+                      <div className="text-[0.6875rem] text-[#9AA0A6]">API Mode</div>
+                      <div className="text-xs font-mono text-[#8AB4F8] truncate mt-0.5">
+                        Chat Completions
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy('chatApiMode', 'Chat Completions')}
+                      aria-label="Copy API Mode Chat Completions"
+                      className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
+                    >
+                      {copiedKey === 'chatApiMode' ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-400" />
+                          <span className="text-emerald-400">Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3 text-[#9AA0A6]" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <div className="text-[0.6875rem] text-[#9AA0A6]">Model ID</div>
                       <div className="text-xs font-mono text-[#E3E3E3] truncate mt-0.5">
                         huihui-qwen3.8-27b
                       </div>
@@ -790,58 +817,60 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     </button>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-                    <div className="min-w-0">
-                      <div className="text-[0.6875rem] text-[#9AA0A6]">API Key</div>
-                      <div className="text-xs font-mono text-[#E3E3E3] truncate mt-0.5">
-                        lm-studio
+                  <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[#333537]/80">
+                    <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <div className="text-[0.6875rem] text-[#9AA0A6]">Context</div>
+                        <div className="text-xs font-mono text-[#E3E3E3] truncate mt-0.5">
+                          49152
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy('contextLength', '49152')}
+                        aria-label="Copy Context 49152"
+                        className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
+                      >
+                        {copiedKey === 'contextLength' ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-400" />
+                            <span className="text-emerald-400">Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3 text-[#9AA0A6]" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy('apiKey', 'lm-studio')}
-                      aria-label="Copy API Key lm-studio"
-                      className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
-                    >
-                      {copiedKey === 'apiKey' ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-400" />
-                          <span className="text-emerald-400">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3 text-[#9AA0A6]" />
-                          <span>Copy</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
 
-                  <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-                    <div className="min-w-0">
-                      <div className="text-[0.6875rem] text-[#9AA0A6]">Context Length</div>
-                      <div className="text-xs font-mono text-[#E3E3E3] truncate mt-0.5">
-                        49152
+                    <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <div className="text-[0.6875rem] text-[#9AA0A6]">API Key</div>
+                        <div className="text-xs font-mono text-[#E3E3E3] truncate mt-0.5">
+                          lm-studio
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy('apiKey', 'lm-studio')}
+                        aria-label="Copy API Key lm-studio"
+                        className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
+                      >
+                        {copiedKey === 'apiKey' ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-400" />
+                            <span className="text-emerald-400">Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3 text-[#9AA0A6]" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy('contextLength', '49152')}
-                      aria-label="Copy Context Length 49152"
-                      className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
-                    >
-                      {copiedKey === 'contextLength' ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-400" />
-                          <span className="text-emerald-400">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3 text-[#9AA0A6]" />
-                          <span>Copy</span>
-                        </>
-                      )}
-                    </button>
                   </div>
                 </div>
               </section>
