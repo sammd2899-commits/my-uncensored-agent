@@ -95,6 +95,71 @@ const CONFETTI_PIECES = [
   { x: 48, y: -58, color: '#9B72CB', rotate: -62 },
 ];
 
+function UpiBrandIcon({ appId }: { appId: 'gpay' | 'phonepe' | 'paytm' | 'bhim' }) {
+  if (appId === 'gpay') {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        className="w-5 h-5 shrink-0 rounded-md bg-white p-0.5 shadow-2xs"
+        aria-hidden="true"
+      >
+        <path
+          fill="#4285F4"
+          d="M21.35 12.23c0-.72-.06-1.41-.18-2.08H12v3.94h5.26a4.5 4.5 0 0 1-1.95 2.95v2.45h3.16c1.85-1.7 2.88-4.21 2.88-7.26z"
+        />
+        <path
+          fill="#34A853"
+          d="M12 21.75c2.63 0 4.84-.87 6.46-2.36l-3.16-2.45c-.88.59-2 .94-3.3.94-2.54 0-4.69-1.72-5.46-4.02H3.28v2.53A9.75 9.75 0 0 0 12 21.75z"
+        />
+        <path
+          fill="#FBBC05"
+          d="M6.54 13.86a5.86 5.86 0 0 1 0-3.72V7.61H3.28a9.75 9.75 0 0 0 0 8.78l3.26-2.53z"
+        />
+        <path
+          fill="#EA4335"
+          d="M12 6.12c1.43 0 2.72.49 3.73 1.46l2.8-2.8C16.83 3.2 14.63 2.25 12 2.25A9.75 9.75 0 0 0 3.28 7.61l3.26 2.53C7.31 7.84 9.46 6.12 12 6.12z"
+        />
+      </svg>
+    );
+  }
+  if (appId === 'phonepe') {
+    return (
+      <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" aria-hidden="true">
+        <rect width="24" height="24" rx="6" fill="#5F259F" />
+        <path
+          fill="#FFFFFF"
+          d="M7.2 8.2h9.6v1.6h-1.8v6.9h-1.8v-2.2c-.5.2-1.1.3-1.7.3-2 0-3.2-1.1-3.2-3.1V9.8H7.2V8.2zm2.9 1.6v1.8c0 1.1.6 1.6 1.6 1.6.6 0 1.1-.1 1.5-.4V9.8h-3.1zm1.8-4.1 2.7 2h-2l-1.9-1.4 1.2-.6z"
+        />
+      </svg>
+    );
+  }
+  if (appId === 'paytm') {
+    return (
+      <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" aria-hidden="true">
+        <rect width="24" height="24" rx="6" fill="#FFFFFF" />
+        <rect x="0.75" y="0.75" width="22.5" height="22.5" rx="5.25" fill="none" stroke="#E2E8F0" />
+        <path
+          fill="#002970"
+          d="M4.2 15.6V8.4h3.5c1.7 0 2.8.9 2.8 2.4s-1.1 2.4-2.8 2.4H6.1v2.4H4.2zm1.9-4h1.4c.7 0 1.1-.3 1.1-.8s-.4-.8-1.1-.8H6.1v1.6z"
+        />
+        <path
+          fill="#00BAF2"
+          d="M11.6 15.6V8.4h3.6c1.6 0 2.7.9 2.7 2.3 0 .9-.4 1.6-1.2 2l1.6 2.9h-2.1l-1.4-2.5h-1.3v2.5h-1.9zm1.9-4h1.5c.6 0 1-.3 1-.8s-.4-.8-1-.8h-1.5v1.6z"
+        />
+        <rect x="18.6" y="13.5" width="1.8" height="2.1" rx="0.4" fill="#00BAF2" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" className="w-5 h-5 shrink-0" aria-hidden="true">
+      <rect width="24" height="24" rx="6" fill="#FFFFFF" />
+      <rect x="0.75" y="0.75" width="22.5" height="22.5" rx="5.25" fill="none" stroke="#E2E8F0" />
+      <path fill="#FF8C00" d="M7.2 5.2 14 12l-6.8 6.8 2.3-6.8-2.3-6.8z" />
+      <path fill="#138808" d="M11.4 5.2 18.2 12l-6.8 6.8 2.3-6.8-2.3-6.8z" />
+    </svg>
+  );
+}
+
 export function IndianCheckoutModal({
   open,
   paymentMode,
@@ -146,6 +211,7 @@ export function IndianCheckoutModal({
   const [referralError, setReferralError] = useState<string | null>(null);
 
   const autoApproveTimerRef = useRef<number | null>(null);
+  const upiInputRef = useRef<HTMLInputElement | null>(null);
   const clearSensitiveFields = () => {
     setCardNumber('');
     setCardExpiry('');
@@ -164,6 +230,7 @@ export function IndianCheckoutModal({
       return;
     }
     setMethod('upi');
+    setSelectedUpiApp('gpay');
     setPhase('idle');
     setLiveStage('creating-order');
     setServerWaitSeconds(0);
@@ -257,7 +324,10 @@ export function IndianCheckoutModal({
 
   const resolveMethodLabel = (): string => {
     if (method === 'upi') {
-      const appName = INDIAN_UPI_APPS.find((a) => a.id === selectedUpiApp)?.name || 'UPI';
+      const appName =
+        selectedUpiApp === 'other'
+          ? 'Other UPI Apps'
+          : INDIAN_UPI_APPS.find((a) => a.id === selectedUpiApp)?.name || 'UPI';
       return upiId.trim() ? `UPI · ${upiId.trim()}` : `UPI QR · ${appName}`;
     }
     if (method === 'card') {
@@ -290,6 +360,14 @@ export function IndianCheckoutModal({
     } else {
       setUpiId(`${trimmed}${handle}`);
     }
+  };
+
+  const handleOtherUpiClick = () => {
+    setSelectedUpiApp('other');
+    setValidationError(null);
+    window.requestAnimationFrame(() => {
+      upiInputRef.current?.focus();
+    });
   };
 
   const handleApplyReferral = async () => {
@@ -750,34 +828,49 @@ export function IndianCheckoutModal({
                                 </p>
                               </div>
 
-                              {/* Quick-Tap Chips: Google Pay, PhonePe, Paytm, BHIM */}
-                              <div className="space-y-1.5">
+                              {/* Quick-Tap Chips: Google Pay, PhonePe, Paytm, BHIM + Other UPI Apps */}
+                              <div className="space-y-2">
                                 <div className="text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6]">
                                   Quick-Select Indian UPI App
                                 </div>
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                <div className="grid grid-cols-2 gap-2.5">
                                   {INDIAN_UPI_APPS.map((app) => {
                                     const active = selectedUpiApp === app.id;
                                     return (
                                       <button
                                         key={app.id}
                                         type="button"
+                                        aria-pressed={active}
                                         onClick={() => handleUpiChipClick(app.id, app.handle)}
-                                        className={`h-10 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                                        className={`h-11 px-3 rounded-xl border text-xs sm:text-[0.8125rem] font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
                                           active
                                             ? 'bg-[#4285F4]/12 border-[#4285F4] text-[#1A73E8] dark:text-[#8AB4F8]'
                                             : 'bg-[#F8FAFD] dark:bg-[#131314] border-[#DDE3EA] dark:border-[#333537] text-[#1F1F1F] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
                                         }`}
                                       >
-                                        <span
-                                          className="w-2 h-2 rounded-full shrink-0"
-                                          style={{ backgroundColor: app.accent }}
-                                          aria-hidden="true"
-                                        />
-                                        <span className="truncate">{app.name}</span>
+                                        <UpiBrandIcon appId={app.id} />
+                                        <span className="whitespace-nowrap">{app.name}</span>
                                       </button>
                                     );
                                   })}
+
+                                  <button
+                                    type="button"
+                                    aria-pressed={selectedUpiApp === 'other'}
+                                    onClick={handleOtherUpiClick}
+                                    className={`col-span-2 px-3.5 py-2.5 rounded-xl border text-left transition-colors cursor-pointer flex flex-col items-start justify-center gap-0.5 ${
+                                      selectedUpiApp === 'other'
+                                        ? 'bg-[#4285F4]/12 border-[#4285F4] text-[#1A73E8] dark:text-[#8AB4F8]'
+                                        : 'bg-[#F8FAFD] dark:bg-[#131314] border-[#DDE3EA] dark:border-[#333537] text-[#1F1F1F] dark:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
+                                    }`}
+                                  >
+                                    <span className="text-xs sm:text-[0.8125rem] font-semibold leading-tight">
+                                      Other UPI Apps
+                                    </span>
+                                    <span className="text-[11px] font-normal text-[#5F6368] dark:text-[#9AA0A6] leading-snug">
+                                      Navi, Slice, CRED, Amazon Pay &amp; more
+                                    </span>
+                                  </button>
                                 </div>
                               </div>
 
@@ -790,6 +883,7 @@ export function IndianCheckoutModal({
                                   Enter UPI ID
                                 </label>
                                 <input
+                                  ref={upiInputRef}
                                   id="checkout-upi-id"
                                   type="text"
                                   value={upiId}
