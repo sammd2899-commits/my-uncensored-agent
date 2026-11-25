@@ -14,7 +14,10 @@ import type {
   ChatSession,
   CustomEndpoint,
   FileAttachment,
+  LicenseReceiptRecord,
+  LicenseState,
   MemoryItem,
+  PaymentMode,
   PendingAgentPreview,
   PersonaProfile,
   SecuritySettings,
@@ -29,6 +32,7 @@ import {
   BUILTIN_PERSONAS,
   BUILTIN_SLASH_COMMANDS,
   DEFAULT_AGENT_SETTINGS,
+  DEFAULT_LICENSE_STATE,
   DEFAULT_SECURITY_SETTINGS,
   DEFAULT_TOOL_SETTINGS,
   MACHIAVELLI_PERSONA_ID,
@@ -44,6 +48,7 @@ import {
   loadChats,
   loadEndpoints,
   loadFolders,
+  loadLicenseState,
   loadMemories,
   loadOnboardingCompleted,
   loadPersonas,
@@ -61,6 +66,7 @@ import {
   saveChats,
   saveEndpoints,
   saveFolders,
+  saveLicenseState,
   saveMemories,
   saveOnboardingCompleted,
   savePersonas,
@@ -129,6 +135,9 @@ import { PinLockScreen } from './components/PinLockScreen';
 import { AuthScreen } from './components/AuthScreen';
 import { OnboardingWizardModal } from './components/OnboardingWizardModal';
 import { SharedChatView } from './components/SharedChatView';
+import { PricingModal } from './components/PricingModal';
+import { IndianCheckoutModal } from './components/IndianCheckoutModal';
+import { KaggleByoeWizardModal } from './components/KaggleByoeWizardModal';
 import { SparkleIcon } from './components/SparkleIcon';
 
 function createId(prefix: string): string {
@@ -158,6 +167,7 @@ export default function App() {
   const supabaseEnabled = isSupabaseConfigured(supabaseConfig);
   const [securitySettings, setSecuritySettings] = useState<SecuritySettings>(() => loadSecuritySettings());
   const [usageStats, setUsageStats] = useState<UsageStats>(() => loadUsageStats());
+  const [license, setLicense] = useState<LicenseState>(() => loadLicenseState());
   const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(() =>
     loadOnboardingCompleted()
   );
@@ -197,6 +207,9 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('endpoints');
   const [settingsOpenMobileMenu, setSettingsOpenMobileMenu] = useState(true);
+  const [pricingOpen, setPricingOpen] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [kaggleWizardOpen, setKaggleWizardOpen] = useState(false);
   const [quickUrlOpen, setQuickUrlOpen] = useState(false);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactPreview | null>(null);
   const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null);
@@ -261,6 +274,9 @@ export default function App() {
   useEffect(() => {
     if (canPersistLocally) saveUsageStats(usageStats);
   }, [canPersistLocally, usageStats]);
+  useEffect(() => {
+    if (canPersistLocally) saveLicenseState(license);
+  }, [canPersistLocally, license]);
   useEffect(() => {
     if (canPersistLocally) saveOnboardingCompleted(onboardingCompleted);
   }, [canPersistLocally, onboardingCompleted]);
@@ -2178,10 +2194,50 @@ export default function App() {
     setPersonas(BUILTIN_PERSONAS);
     setSlashCommands(BUILTIN_SLASH_COMMANDS);
     setUsageStats({ ...EMPTY_USAGE_STATS });
+    setLicense({ ...DEFAULT_LICENSE_STATE });
     setOnboardingCompleted(false);
     setIsLocked(false);
     addToast('info', 'Signed out cleanly.');
   };
+
+  const handleTogglePaymentMode = useCallback((mode: PaymentMode) => {
+    setLicense((prev) => ({ ...prev, paymentMode: mode }));
+  }, []);
+
+  const handlePaymentSuccess = useCallback(
+    (record: LicenseReceiptRecord) => {
+      setLicense((prev) => ({
+        ...prev,
+        unlocked: true,
+        licenseId: record.licenseId,
+        unlockedAt: record.createdAt,
+        activeReceipt: record,
+        attempts: [record, ...prev.attempts],
+      }));
+      addToast(
+        'success',
+        `Lifetime Access Unlocked! License ID: ${record.licenseId}`
+      );
+    },
+    [addToast]
+  );
+
+  const handlePaymentFailed = useCallback(
+    (record: LicenseReceiptRecord) => {
+      setLicense((prev) => ({
+        ...prev,
+        attempts: [record, ...prev.attempts],
+      }));
+      addToast('error', record.failureReason || 'Payment failed. Please retry.');
+    },
+    [addToast]
+  );
+
+  const handleLaunchKaggleWizard = useCallback(() => {
+    setCheckoutOpen(false);
+    setPricingOpen(false);
+    setKaggleWizardOpen(true);
+  }, []);
 
   const handleCompleteOnboardingWithEndpoint = (endpoint: CustomEndpoint) => {
     handleSaveEndpoint(endpoint);
@@ -2297,6 +2353,7 @@ export default function App() {
         activeChatId={activeChatId}
         activeEndpoint={activeEndpoint}
         authUser={authUser}
+        licenseUnlocked={license.unlocked}
         desktopCollapsed={desktopSidebarCollapsed}
         mobileOpen={mobileSidebarOpen}
         onToggleDesktopCollapse={() => setDesktopSidebarCollapsed((prev) => !prev)}
@@ -2317,6 +2374,8 @@ export default function App() {
         onMoveChatToFolder={handleMoveChatToFolder}
         onCreateFolder={handleCreateFolder}
         onDeleteFolder={handleDeleteFolder}
+        onOpenKaggleWizard={() => setKaggleWizardOpen(true)}
+        onOpenLicenseModal={() => setPricingOpen(true)}
         onOpenSettings={() => {
           setSettingsTab('endpoints');
           setSettingsOpenMobileMenu(true);
@@ -2331,8 +2390,10 @@ export default function App() {
           endpoints={endpoints}
           activeEndpoint={activeEndpoint}
           activeModelId={activeModelId}
+          licenseUnlocked={license.unlocked}
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
           onSelectEndpointAndModel={handleSelectEndpointAndModel}
+          onOpenLicenseModal={() => setPricingOpen(true)}
           onOpenSettings={() => {
             setSettingsTab('endpoints');
             setSettingsOpenMobileMenu(false);
@@ -2415,6 +2476,14 @@ export default function App() {
             isRedesigning={isRedesigning}
             agentSettings={agentSettings}
             onSetAgentMode={(enabled: boolean, mode?: AgentModeType) => {
+              if (enabled && !license.unlocked) {
+                addToast(
+                  'info',
+                  'Unlock Lumina Lifetime Access (₹159 one-time) for unlimited Agent Mode.'
+                );
+                setPricingOpen(true);
+                return;
+              }
               setAgentSettings((prev) => {
                 const nextMode = mode ?? prev.mode;
                 addToast(
@@ -2467,8 +2536,13 @@ export default function App() {
       <QuickUrlPopover
         open={quickUrlOpen}
         endpoint={activeEndpoint}
+        licenseUnlocked={license.unlocked}
         onClose={() => setQuickUrlOpen(false)}
         onUpdateEndpoint={handleSaveEndpoint}
+        onRequestUnlock={() => {
+          setQuickUrlOpen(false);
+          setPricingOpen(true);
+        }}
         onOpenFullSettings={() => {
           setSettingsTab('endpoints');
           setSettingsOpenMobileMenu(false);
@@ -2504,7 +2578,14 @@ export default function App() {
         supabaseConfig={supabaseConfig}
         authUser={authUser}
         usageStats={usageStats}
+        license={license}
         onClose={() => setSettingsOpen(false)}
+        onOpenLicenseModal={() => setPricingOpen(true)}
+        onOpenKaggleWizard={() => {
+          setSettingsOpen(false);
+          setKaggleWizardOpen(true);
+        }}
+        onUpdateLicense={setLicense}
         onSaveEndpoint={handleSaveEndpoint}
         onDeleteEndpoint={handleDeleteEndpoint}
         onRestoreDefaultQwen={handleRestoreDefaultQwen}
@@ -2535,6 +2616,57 @@ export default function App() {
           handleStopStreaming();
           setChats([]);
           setActiveChatId(null);
+        }}
+        onToast={addToast}
+      />
+
+      {/* One-Time Lifetime Access Plan Modal (INR ₹159) */}
+      <PricingModal
+        open={pricingOpen}
+        license={license}
+        onClose={() => setPricingOpen(false)}
+        onProceedToCheckout={() => {
+          setPricingOpen(false);
+          setCheckoutOpen(true);
+        }}
+        onTogglePaymentMode={handleTogglePaymentMode}
+        onOpenLicenseReceipt={() => {
+          setPricingOpen(false);
+          setSettingsTab('license');
+          setSettingsOpenMobileMenu(false);
+          setSettingsOpen(true);
+        }}
+        onOpenKaggleWizard={handleLaunchKaggleWizard}
+      />
+
+      {/* Indian-Only (INR ₹) Checkout Window */}
+      <IndianCheckoutModal
+        open={checkoutOpen}
+        paymentMode={license.paymentMode}
+        backendUrl={license.backendUrl}
+        authUser={authUser}
+        onClose={() => setCheckoutOpen(false)}
+        onBackToPlan={() => {
+          setCheckoutOpen(false);
+          setPricingOpen(true);
+        }}
+        onTogglePaymentMode={handleTogglePaymentMode}
+        onPaymentSuccess={handlePaymentSuccess}
+        onPaymentFailed={handlePaymentFailed}
+        onLaunchKaggleWizard={handleLaunchKaggleWizard}
+      />
+
+      {/* Post-Payment Guided Kaggle BYOE (Unlimited Free GPU) Setup Wizard */}
+      <KaggleByoeWizardModal
+        open={kaggleWizardOpen}
+        unlocked={license.unlocked}
+        licenseId={license.licenseId}
+        endpoints={endpoints}
+        onClose={() => setKaggleWizardOpen(false)}
+        onSaveEndpoint={handleSaveEndpoint}
+        onRequestUnlock={() => {
+          setKaggleWizardOpen(false);
+          setCheckoutOpen(true);
         }}
         onToast={addToast}
       />

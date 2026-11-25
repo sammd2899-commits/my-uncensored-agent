@@ -8,8 +8,10 @@ import {
   ClipboardPaste,
   Eye,
   EyeOff,
+  IndianRupee,
   Link2,
   Loader2,
+  Lock,
   Plus,
   RotateCcw,
   Save,
@@ -102,8 +104,10 @@ function formFromEndpoint(ep: CustomEndpoint): EndpointFormState {
 interface CustomEndpointsPanelProps {
   endpoints: CustomEndpoint[];
   activeEndpointId: string;
+  licenseUnlocked: boolean;
   kaggleTimerEnabled: boolean;
   lastSuccessAt: number | null;
+  onRequestUnlock: () => void;
   onToggleKaggleTimer: (enabled: boolean) => void;
   onResetKaggleTimer: () => void;
   onSaveEndpoint: (endpoint: CustomEndpoint) => void;
@@ -119,8 +123,10 @@ const KAGGLE_WARN_MS = 30 * 60 * 1000;
 export function CustomEndpointsPanel({
   endpoints,
   activeEndpointId,
+  licenseUnlocked,
   kaggleTimerEnabled,
   lastSuccessAt,
+  onRequestUnlock,
   onToggleKaggleTimer,
   onResetKaggleTimer,
   onSaveEndpoint,
@@ -294,6 +300,15 @@ export function CustomEndpointsPanel({
     e.preventDefault();
     setFormError(null);
 
+    if (!licenseUnlocked) {
+      onToast(
+        'info',
+        'Unlock Lumina Lifetime Access (₹159 one-time) to save and activate custom Kaggle Ngrok endpoints.'
+      );
+      onRequestUnlock();
+      return;
+    }
+
     const name = form.name.trim();
     const cleanedUrl = normalizeEndpointUrl(form.url);
     let providerId = slugifyProviderId(form.providerId || name);
@@ -381,6 +396,32 @@ export function CustomEndpointsPanel({
           <span>Add Endpoint</span>
         </button>
       </div>
+
+      {/* Free Preview Lock Banner */}
+      {!licenseUnlocked && (
+        <div className="p-4 rounded-2xl bg-[#4285F4]/10 border border-[#4285F4]/35 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-sm text-[#1F1F1F] dark:text-[#E3E3E3]">
+            <Lock className="w-4.5 h-4.5 text-[#4285F4] shrink-0 mt-0.5" />
+            <div>
+              <div className="font-semibold">
+                Free Preview — Unlock Lifetime to Activate Custom Endpoints
+              </div>
+              <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+                Pay ₹159 once to save unlimited Kaggle Ngrok endpoints and run unlimited Agent Mode
+                forever.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onRequestUnlock}
+            className="h-9 px-3.5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <IndianRupee className="w-3.5 h-3.5" />
+            <span>Unlock Lifetime</span>
+          </button>
+        </div>
+      )}
 
       {/* Saved Endpoints List with 1-tap Edit URL */}
       {endpoints.length > 0 && (
@@ -840,8 +881,17 @@ export function CustomEndpointsPanel({
             type="submit"
             className="h-11 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[0.9375rem] font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
           >
-            <Save className="w-4 h-4" />
-            <span>Save</span>
+            {licenseUnlocked ? (
+              <>
+                <Save className="w-4 h-4" />
+                <span>Save</span>
+              </>
+            ) : (
+              <>
+                <Lock className="w-4 h-4" />
+                <span>Unlock to Save</span>
+              </>
+            )}
           </button>
         </div>
       </form>

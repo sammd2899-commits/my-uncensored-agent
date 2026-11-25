@@ -5,6 +5,7 @@ import type {
   ChatFolder,
   ChatSession,
   CustomEndpoint,
+  LicenseState,
   MemoryItem,
   PersonaProfile,
   SecuritySettings,
@@ -13,6 +14,7 @@ import type {
   ToolSettings,
   UsageStats,
 } from '../types';
+import { BACKEND_URL } from '../services/paymentService';
 import { EMPTY_USAGE_STATS } from './multiUserUtils';
 
 export const STORAGE_KEYS = {
@@ -30,6 +32,7 @@ export const STORAGE_KEYS = {
   SECURITY_SETTINGS: 'lumina_security_settings_v1',
   USAGE_STATS: 'lumina_usage_stats_v1',
   ONBOARDING_COMPLETED: 'lumina_onboarding_v1',
+  LICENSE: 'lumina_lifetime_license_inr_v1',
 } as const;
 
 const LEGACY_AGENT_SYSTEM_PROMPTS = new Set([
@@ -99,6 +102,21 @@ export const DEFAULT_SECURITY_SETTINGS: SecuritySettings = {
   pinEnabled: false,
   pinHash: '',
   pinSalt: '',
+};
+
+const ENV_PAYMENT_BACKEND_URL =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? String(import.meta.env.VITE_PAYMENT_BACKEND_URL || '').trim()
+    : '';
+
+export const DEFAULT_LICENSE_STATE: LicenseState = {
+  unlocked: false,
+  licenseId: null,
+  unlockedAt: null,
+  activeReceipt: null,
+  attempts: [],
+  paymentMode: 'live',
+  backendUrl: ENV_PAYMENT_BACKEND_URL || BACKEND_URL,
 };
 
 export const BUILTIN_FOLDERS: ChatFolder[] = [
@@ -566,6 +584,8 @@ export function clearLocalUserData(): void {
       STORAGE_KEYS.SECURITY_SETTINGS,
       STORAGE_KEYS.USAGE_STATS,
       STORAGE_KEYS.ONBOARDING_COMPLETED,
+      STORAGE_KEYS.LICENSE,
+      'lumina_billing_inr_v1',
     ];
     for (const key of keysToClear) {
       window.localStorage.removeItem(key);
@@ -573,6 +593,51 @@ export function clearLocalUserData(): void {
   } catch {
     // Ignore storage errors
   }
+}
+
+export function loadLicenseState(): LicenseState {
+  // Remove any legacy credit-based billing blob cleanly
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem('lumina_billing_inr_v1');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  const stored = safeReadJson<Partial<LicenseState>>(STORAGE_KEYS.LICENSE, {});
+  const unlocked = Boolean(stored.unlocked && typeof stored.licenseId === 'string' && stored.licenseId.trim());
+  const licenseId = unlocked ? String(stored.licenseId).trim() : null;
+  const unlockedAt =
+    unlocked && typeof stored.unlockedAt === 'number' && Number.isFinite(stored.unlockedAt)
+      ? stored.unlockedAt
+      : null;
+  const activeReceipt =
+    unlocked && stored.activeReceipt && typeof stored.activeReceipt === 'object'
+      ? stored.activeReceipt
+      : null;
+  const attempts = Array.isArray(stored.attempts) ? stored.attempts : [];
+  const rawStoredBackend = typeof stored.backendUrl === 'string' ? stored.backendUrl.trim() : '';
+  const backendUrl = rawStoredBackend || DEFAULT_LICENSE_STATE.backendUrl;
+  // Keep Demo / Sandbox Preview OFF by default; migrate legacy empty-backend demo state to live
+  const paymentMode =
+    stored.paymentMode === 'demo' && (rawStoredBackend.length > 0 || unlocked)
+      ? 'demo'
+      : 'live';
+
+  return {
+    unlocked,
+    licenseId,
+    unlockedAt,
+    activeReceipt,
+    attempts,
+    paymentMode,
+    backendUrl,
+  };
+}
+
+export function saveLicenseState(state: LicenseState): void {
+  safeWriteJson(STORAGE_KEYS.LICENSE, state);
 }
 
 export function serializeBackup(payload: Omit<BackupPayload, 'version' | 'exportedAt'>): string {

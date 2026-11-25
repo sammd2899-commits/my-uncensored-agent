@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
+  Award,
   Brain,
   Database,
   Download,
@@ -34,6 +35,7 @@ import type {
   ChatFolder,
   ChatSession,
   CustomEndpoint,
+  LicenseState,
   MemoryItem,
   PersonaProfile,
   SecuritySettings,
@@ -66,6 +68,7 @@ import {
   MarketplacePanel,
   UsageSpeedPanel,
 } from './SettingsTabsMultiUser';
+import { LicenseReceiptPanel } from './LicenseReceiptPanel';
 
 interface SettingsModalProps {
   open: boolean;
@@ -86,7 +89,11 @@ interface SettingsModalProps {
   supabaseConfig: SupabaseConfig;
   authUser: AuthUserProfile | null;
   usageStats: UsageStats;
+  license: LicenseState;
   onClose: () => void;
+  onOpenLicenseModal: () => void;
+  onOpenKaggleWizard: () => void;
+  onUpdateLicense: (updater: (prev: LicenseState) => LicenseState) => void;
   onSaveEndpoint: (endpoint: CustomEndpoint) => void;
   onDeleteEndpoint: (endpointId: string) => void;
   onRestoreDefaultQwen: () => void;
@@ -190,6 +197,12 @@ const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
     title: 'Account & Data',
     items: [
       {
+        id: 'license',
+        label: 'License & Receipt',
+        icon: Award,
+        keywords: 'lifetime license receipt invoice payment inr rupees upi razorpay unlock',
+      },
+      {
         id: 'security',
         label: 'Security (PIN)',
         icon: ShieldCheck,
@@ -232,7 +245,11 @@ export function SettingsModal({
   supabaseConfig,
   authUser,
   usageStats,
+  license,
   onClose,
+  onOpenLicenseModal,
+  onOpenKaggleWizard,
+  onUpdateLicense,
   onSaveEndpoint,
   onDeleteEndpoint,
   onRestoreDefaultQwen,
@@ -659,8 +676,13 @@ export function SettingsModal({
                   <CustomEndpointsPanel
                     endpoints={endpoints}
                     activeEndpointId={activeEndpointId}
+                    licenseUnlocked={license.unlocked}
                     kaggleTimerEnabled={agentSettings.kaggleTimerEnabled}
                     lastSuccessAt={lastSuccessAt}
+                    onRequestUnlock={() => {
+                      onClose();
+                      onOpenLicenseModal();
+                    }}
                     onToggleKaggleTimer={(kaggleTimerEnabled) =>
                       onUpdateAgentSettings({ ...agentSettings, kaggleTimerEnabled })
                     }
@@ -1195,6 +1217,22 @@ export function SettingsModal({
                       )}
                     </div>
                   </div>
+                )}
+
+                {activeTab === 'license' && (
+                  <LicenseReceiptPanel
+                    license={license}
+                    onOpenPricing={() => {
+                      onClose();
+                      onOpenLicenseModal();
+                    }}
+                    onOpenKaggleWizard={() => {
+                      onClose();
+                      onOpenKaggleWizard();
+                    }}
+                    onUpdateLicense={onUpdateLicense}
+                    onToast={onToast}
+                  />
                 )}
               </div>
             </div>

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ClipboardPaste,
   Loader2,
+  Lock,
   Save,
   Settings,
   X,
@@ -16,8 +17,10 @@ import { testEndpointConnection } from '../services/apiClient';
 interface QuickUrlPopoverProps {
   open: boolean;
   endpoint: CustomEndpoint | undefined;
+  licenseUnlocked: boolean;
   onClose: () => void;
   onUpdateEndpoint: (updated: CustomEndpoint) => void;
+  onRequestUnlock: () => void;
   onOpenFullSettings: () => void;
   onToast: (type: 'success' | 'error' | 'info', message: string) => void;
 }
@@ -25,8 +28,10 @@ interface QuickUrlPopoverProps {
 export function QuickUrlPopover({
   open,
   endpoint,
+  licenseUnlocked,
   onClose,
   onUpdateEndpoint,
+  onRequestUnlock,
   onOpenFullSettings,
   onToast,
 }: QuickUrlPopoverProps) {
@@ -97,6 +102,15 @@ export function QuickUrlPopover({
 
   const handleSave = () => {
     if (!endpoint) return;
+    if (!licenseUnlocked) {
+      onToast(
+        'info',
+        'Unlock Lumina Lifetime Access (₹159 one-time) to save and activate custom Kaggle Ngrok URLs.'
+      );
+      onClose();
+      onRequestUnlock();
+      return;
+    }
     const cleaned = normalizeEndpointUrl(url);
     if (!cleaned) {
       onToast('error', 'Endpoint URL cannot be empty.');
@@ -246,8 +260,17 @@ export function QuickUrlPopover({
                   onClick={handleSave}
                   className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-sm font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <Save className="w-4 h-4" />
-                  <span>Save URL</span>
+                  {licenseUnlocked ? (
+                    <>
+                      <Save className="w-4 h-4" />
+                      <span>Save URL</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-4 h-4" />
+                      <span>Unlock to Save</span>
+                    </>
+                  )}
                 </button>
               </div>
             </div>

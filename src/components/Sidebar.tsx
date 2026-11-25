@@ -1,10 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronsUpDown,
   Copy,
+  Cpu,
   Folder,
   FolderPlus,
   Link2Off,
@@ -29,6 +32,7 @@ interface SidebarProps {
   activeChatId: string | null;
   activeEndpoint: CustomEndpoint | undefined;
   authUser: AuthUserProfile | null;
+  licenseUnlocked: boolean;
   desktopCollapsed: boolean;
   mobileOpen: boolean;
   onToggleDesktopCollapse: () => void;
@@ -43,6 +47,8 @@ interface SidebarProps {
   onMoveChatToFolder: (chatId: string, folderId: string | null) => void;
   onCreateFolder: (name: string) => void;
   onDeleteFolder: (folderId: string) => void;
+  onOpenKaggleWizard: () => void;
+  onOpenLicenseModal?: () => void;
   onOpenSettings: () => void;
   onSignOut: () => void;
 }
@@ -53,6 +59,7 @@ export function Sidebar({
   activeChatId,
   activeEndpoint,
   authUser,
+  licenseUnlocked,
   desktopCollapsed,
   mobileOpen,
   onToggleDesktopCollapse,
@@ -67,6 +74,7 @@ export function Sidebar({
   onMoveChatToFolder,
   onCreateFolder,
   onDeleteFolder,
+  onOpenKaggleWizard,
   onOpenSettings,
   onSignOut,
 }: SidebarProps) {
@@ -78,6 +86,26 @@ export function Sidebar({
   const [newFolderName, setNewFolderName] = useState('');
   const [movingChatId, setMovingChatId] = useState<string | null>(null);
   const [sharingChatId, setSharingChatId] = useState<string | null>(null);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-account-menu-root]')) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAccountMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [accountMenuOpen]);
 
   const normalizedQuery = search.trim().toLowerCase();
 
@@ -539,79 +567,140 @@ export function Sidebar({
         )}
       </div>
 
-      {/* Bottom: Signed-in User + Settings + Connection Status */}
-      <div className={`p-3 border-t border-[#DDE3EA] dark:border-[#333537]/60 ${isCollapsed ? 'flex flex-col items-center gap-1.5' : 'space-y-1.5'}`}>
-        {authUser && (
-          <div
-            className={`flex items-center gap-2.5 ${
-              isCollapsed
-                ? 'flex-col'
-                : 'px-2 py-1.5 rounded-2xl bg-[#E9EEF6]/70 dark:bg-[#131314]/60 border border-[#DDE3EA]/70 dark:border-[#333537]/60'
-            }`}
-          >
-            <div
-              title={authUser.email}
-              className="w-8 h-8 rounded-full bg-gradient-to-br from-[#4285F4] via-[#9B72CB] to-[#D96570] text-white text-xs font-semibold flex items-center justify-center shrink-0"
-            >
-              {getUserInitials(authUser.email)}
-            </div>
-            {!isCollapsed && (
-              <span
-                className="flex-1 min-w-0 text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] truncate"
-                title={authUser.email}
-              >
-                {authUser.email}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                onSignOut();
-                if (isMobile) onCloseMobile();
-              }}
-              aria-label="Sign out"
-              title="Sign out"
-              className="h-9 w-9 rounded-full flex items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:text-rose-500 hover:bg-rose-500/10 transition-colors shrink-0 cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
+      {/* Bottom: Single Kaggle Setup Guide + ChatGPT Desktop-style Account Menu (with Settings & Sign Out) */}
+      <div
+        className={`px-2.5 py-2 border-t border-[#DDE3EA] dark:border-[#333537]/60 ${
+          isCollapsed ? 'flex flex-col items-center gap-1.5' : 'space-y-1'
+        }`}
+      >
         <button
           type="button"
           onClick={() => {
-            onOpenSettings();
+            setAccountMenuOpen(false);
+            onOpenKaggleWizard();
             if (isMobile) onCloseMobile();
           }}
-          aria-label="Open Settings"
-          title="Settings"
-          className={`w-full flex items-center gap-3 py-2.5 min-h-[44px] rounded-full hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] transition-colors cursor-pointer ${
-            isCollapsed ? 'justify-center px-0 w-11' : 'px-3.5'
+          aria-label="Kaggle Setup Guide"
+          title="Kaggle Setup Guide (Unlimited Free GPU)"
+          className={`w-full flex items-center gap-2.5 py-2 min-h-[38px] rounded-xl hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] text-[0.9rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] transition-colors cursor-pointer ${
+            isCollapsed ? 'justify-center px-0 w-10' : 'px-2.5'
           }`}
         >
-          <Settings className="w-4.5 h-4.5 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
-          {!isCollapsed && <span className="flex-1 text-left">Settings</span>}
+          <Cpu className="w-4 h-4 shrink-0 text-[#4285F4]" />
           {!isCollapsed && (
-            <span
-              className="inline-flex items-center gap-1.5 text-xs font-normal text-[#5F6368] dark:text-[#9AA0A6]"
-              title={`Endpoint status: ${statusLabel}`}
-            >
-              <span className={`w-2 h-2 rounded-full ${statusColor}`} aria-hidden="true" />
-              <span>{statusLabel}</span>
-            </span>
+            <span className="flex-1 min-w-0 text-left truncate">Kaggle Setup Guide</span>
           )}
         </button>
 
-        {isCollapsed && (
-          <div
-            title={`Endpoint status: ${statusLabel}`}
-            aria-label={`Endpoint status: ${statusLabel}`}
-            className="flex items-center justify-center py-0.5"
+        {/* ChatGPT Desktop-style Account Section with Upward Popover Menu */}
+        <div className={`relative ${isCollapsed ? '' : 'w-full'}`} data-account-menu-root>
+          <AnimatePresence>
+            {accountMenuOpen && (
+              <motion.div
+                role="menu"
+                aria-label="Account menu"
+                initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute bottom-full left-0 mb-1.5 z-50 w-52 rounded-xl bg-white dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#3C4043] shadow-xl shadow-black/25 p-1"
+              >
+                {authUser && (
+                  <div className="px-2.5 py-1.5 mb-0.5 border-b border-[#DDE3EA] dark:border-[#3C4043]">
+                    <div className="text-[11px] text-[#5F6368] dark:text-[#9AA0A6] truncate" title={authUser.email}>
+                      {authUser.email}
+                    </div>
+                    {licenseUnlocked && (
+                      <div className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                        <CheckCircle2 className="w-3 h-3 shrink-0" />
+                        <span>Lifetime Pro · Unlimited</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    onOpenSettings();
+                    if (isMobile) onCloseMobile();
+                  }}
+                  aria-label="Open Settings"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 min-h-[34px] rounded-lg hover:bg-[#E9EEF6] dark:hover:bg-[#333537] text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3] transition-colors cursor-pointer"
+                >
+                  <Settings className="w-3.5 h-3.5 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
+                  <span className="flex-1 text-left">Settings</span>
+                  <span
+                    className="inline-flex items-center gap-1 text-[11px] font-normal text-[#5F6368] dark:text-[#9AA0A6]"
+                    title={`Endpoint status: ${statusLabel}`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full ${statusColor}`} aria-hidden="true" />
+                    <span>{statusLabel}</span>
+                  </span>
+                </button>
+
+                {authUser && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      onSignOut();
+                      if (isMobile) onCloseMobile();
+                    }}
+                    aria-label="Sign out"
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 min-h-[34px] rounded-lg hover:bg-rose-500/10 text-xs font-medium text-[#5F6368] dark:text-[#C4C7C5] hover:text-rose-500 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5 shrink-0" />
+                    <span className="flex-1 text-left">Sign out</span>
+                  </button>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <button
+            type="button"
+            onClick={() => setAccountMenuOpen((prev) => !prev)}
+            aria-expanded={accountMenuOpen}
+            aria-haspopup="menu"
+            aria-label="Account and Settings"
+            title={authUser ? `${authUser.email} · Account & Settings` : 'Account & Settings'}
+            className={`w-full flex items-center gap-2.5 rounded-xl transition-colors cursor-pointer ${
+              accountMenuOpen
+                ? 'bg-[#E9EEF6] dark:bg-[#282A2C]'
+                : 'hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
+            } ${isCollapsed ? 'justify-center p-1.5 w-10 h-10' : 'px-2.5 py-1.5 min-h-[42px]'}`}
           >
-            <span className={`w-2.5 h-2.5 rounded-full ${statusColor}`} />
-          </div>
-        )}
+            <div className="relative shrink-0">
+              <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#4285F4] via-[#9B72CB] to-[#D96570] text-white text-[11px] font-semibold flex items-center justify-center">
+                {authUser ? getUserInitials(authUser.email) : 'L'}
+              </div>
+              <span
+                className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[#F0F4F9] dark:ring-[#1E1F20] ${statusColor}`}
+                aria-hidden="true"
+              />
+            </div>
+
+            {!isCollapsed && (
+              <>
+                <div className="flex-1 min-w-0 text-left">
+                  <div className="text-[0.9rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] truncate leading-tight">
+                    {authUser ? authUser.email : 'Account'}
+                  </div>
+                  {licenseUnlocked && (
+                    <div className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 truncate leading-tight mt-0.5">
+                      Lifetime Pro
+                    </div>
+                  )}
+                </div>
+                <ChevronsUpDown className="w-4 h-4 shrink-0 text-[#5F6368] dark:text-[#9AA0A6]" />
+              </>
+            )}
+          </button>
+        </div>
       </div>
     </div>
   );

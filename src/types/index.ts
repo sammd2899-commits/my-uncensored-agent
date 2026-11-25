@@ -222,6 +222,7 @@ export type SettingsTab =
   | 'usage'
   | 'appearance'
   | 'security'
+  | 'license'
   | 'data'
   | 'feedback';
 
@@ -285,3 +286,56 @@ export interface BackupPayload {
   appearance: AppearanceSettings;
   toolSettings?: ToolSettings;
 }
+
+export type IndianPaymentMethod = 'upi' | 'card' | 'netbanking' | 'wallet';
+
+export type PaymentMode = 'demo' | 'live';
+
+export type LicensePaymentStatus = 'Paid' | 'Pending' | 'Failed';
+
+export type IndianCardNetwork = 'RuPay' | 'Visa' | 'Mastercard' | 'Unknown';
+
+export interface LifetimeLicensePlan {
+  id: 'lumina-lifetime-inr';
+  name: string;
+  tagline: string;
+  priceInr: number; // Base subtotal in INR (₹)
+  gstRate: number; // e.g., 0.0236 for 2.36% GST & Gateway Charge (rounded up to nearest ₹1)
+  platformFeeInr: number;
+  benefits: string[];
+}
+
+export interface LicenseReceiptRecord {
+  id: string;
+  licenseId: string;
+  invoiceNumber: string;
+  orderId: string;
+  paymentId: string;
+  planId: LifetimeLicensePlan['id'];
+  planName: string;
+  subtotalInr: number;
+  gstInr: number;
+  platformFeeInr: number;
+  totalInr: number;
+  currency: 'INR';
+  method: IndianPaymentMethod;
+  methodLabel: string; // e.g., "UPI · name@okaxis", "RuPay •••• 4242", "HDFC NetBanking"
+  referralCode?: string;
+  discountPercent?: number;
+  status: LicensePaymentStatus;
+  mode: PaymentMode;
+  userEmail?: string;
+  createdAt: number;
+  failureReason?: string;
+}
+
+export interface LicenseState {
+  unlocked: boolean;
+  licenseId: string | null;
+  unlockedAt: number | null;
+  activeReceipt: LicenseReceiptRecord | null;
+  attempts: LicenseReceiptRecord[];
+  paymentMode: PaymentMode;
+  backendUrl: string;
+}
+

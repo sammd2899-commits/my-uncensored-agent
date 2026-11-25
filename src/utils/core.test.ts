@@ -653,5 +653,121 @@ test('primary Kaggle Qwen 27B endpoint defaults and safeguard helper preserve us
   assert.equal(afterConfirmedDelete[0].providerId, 'qwen-image');
 });
 
+test('One-Time Lifetime License INR service calculates GST, detects RuPay/Visa/Mastercard, validates UPI, generates QR & License ID, and escapes receipts', async () => {
+  const {
+    BACKEND_URL,
+    LUMINA_LIFETIME_PLAN,
+    RAZORPAY_KEY_ID,
+    RAZORPAY_MERCHANT_DESCRIPTION,
+    RAZORPAY_MERCHANT_NAME,
+    buildLicenseReceiptHtml,
+    buildUpiDeepLink,
+    buildUpiQrMatrix,
+    calculateLifetimeOrderSummary,
+    detectIndianCardNetwork,
+    formatInr,
+    generateLicenseId,
+    validateUpiId,
+  } = await import('../services/paymentService');
+  const { DEFAULT_LICENSE_STATE } = await import('./storage');
+
+  assert.equal(BACKEND_URL, 'https://lumina-payment-backend.onrender.com');
+  assert.equal(RAZORPAY_KEY_ID, 'rzp_test_U4WQtEdNsl9GhH');
+  assert.equal(RAZORPAY_MERCHANT_NAME, 'Taryxon Ventures');
+  assert.equal(RAZORPAY_MERCHANT_DESCRIPTION, 'Lumina AI — Lifetime Access (One-Time)');
+  assert.equal(DEFAULT_LICENSE_STATE.paymentMode, 'live');
+  assert.equal(DEFAULT_LICENSE_STATE.backendUrl, 'https://lumina-payment-backend.onrender.com');
+
+  assert.equal(LUMINA_LIFETIME_PLAN.id, 'lumina-lifetime-inr');
+  assert.equal(LUMINA_LIFETIME_PLAN.priceInr, 159);
+
+  // Default order summary: ₹159 base + ₹4 GST & Gateway Charge = ₹163 (16300 paise)
+  const summary = calculateLifetimeOrderSummary();
+  assert.equal(summary.originalBaseInr, 159);
+  assert.equal(summary.discountPercent, 0);
+  assert.equal(summary.subtotalInr, 159);
+  assert.equal(summary.gstInr, 4);
+  assert.equal(summary.platformFeeInr, 0);
+  assert.equal(summary.totalInr, 163);
+  assert.equal(summary.amountPaise, 16300);
+  assert.equal(formatInr(159, false), '₹159');
+  assert.equal(formatInr(163, false), '₹163');
+
+  // 50% off referral: ₹80 base + ₹2 GST & Gateway Charge (2.36% rounded up) = ₹82 (8200 paise)
+  const halfSummary = calculateLifetimeOrderSummary(LUMINA_LIFETIME_PLAN, 50);
+  assert.equal(halfSummary.subtotalInr, 80);
+  assert.equal(halfSummary.gstInr, 2);
+  assert.equal(halfSummary.totalInr, 82);
+  assert.equal(halfSummary.amountPaise, 8200);
+
+  // 100% off referral: ₹0 base + ₹0 GST & Gateway Charge = ₹0 (0 paise)
+  const freeSummary = calculateLifetimeOrderSummary(LUMINA_LIFETIME_PLAN, 100);
+  assert.equal(freeSummary.subtotalInr, 0);
+  assert.equal(freeSummary.gstInr, 0);
+  assert.equal(freeSummary.totalInr, 0);
+  assert.equal(freeSummary.amountPaise, 0);
+
+  // Indian Card Network detection (RuPay, Visa, Mastercard)
+  assert.equal(detectIndianCardNetwork('6074 8812 3456 7890'), 'RuPay');
+  assert.equal(detectIndianCardNetwork('6521 1234 5678 9012'), 'RuPay');
+  assert.equal(detectIndianCardNetwork('8190 1234 5678 9012'), 'RuPay');
+  assert.equal(detectIndianCardNetwork('4111 1111 1111 1111'), 'Visa');
+  assert.equal(detectIndianCardNetwork('5200 8282 8282 8210'), 'Mastercard');
+  assert.equal(detectIndianCardNetwork('2221 0012 3456 7890'), 'Mastercard');
+  assert.equal(detectIndianCardNetwork('3782 8224 6310 005'), 'Unknown');
+
+  // UPI ID validation
+  assert.equal(validateUpiId('aarav@okaxis'), true);
+  assert.equal(validateUpiId('priya.sharma@ybl'), true);
+  assert.equal(validateUpiId('invalid-upi'), false);
+  assert.equal(validateUpiId(''), false);
+
+  // UPI deep link, deterministic 21x21 QR matrix, and License ID format
+  const uri = buildUpiDeepLink('order_demo_123');
+  assert.ok(uri.startsWith('upi://pay?'));
+  assert.ok(uri.includes('cu=INR'));
+  assert.ok(uri.includes('am=163.00'));
+  const halfUri = buildUpiDeepLink('order_demo_half', LUMINA_LIFETIME_PLAN, 50);
+  assert.ok(halfUri.includes('am=82.00'));
+  const qr = buildUpiQrMatrix(uri);
+  assert.equal(qr.length, 21);
+  assert.equal(qr[0].length, 21);
+
+  const licId = generateLicenseId();
+  assert.ok(/^LUM-LIFE-\d{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(licId));
+
+  // GST receipt HTML strictly escapes dynamic content against XSS
+  const html = buildLicenseReceiptHtml({
+    id: 'lic_rec_1',
+    licenseId: 'LUM-LIFE-AB12-CD34',
+    invoiceNumber: 'LUM-LIFE-2026-0001',
+    orderId: 'order_<script>alert(1)</script>',
+    paymentId: 'pay_demo_999',
+    planId: 'lumina-lifetime-inr',
+    planName: 'Lumina Lifetime Access',
+    subtotalInr: 80,
+    gstInr: 2,
+    platformFeeInr: 0,
+    totalInr: 82,
+    currency: 'INR',
+    method: 'upi',
+    methodLabel: 'UPI · <img src=x onerror=alert(1)>@okaxis',
+    referralCode: 'HALF50<b>',
+    discountPercent: 50,
+    status: 'Paid',
+    mode: 'live',
+    createdAt: Date.now(),
+  });
+  assert.equal(html.includes('<script>alert(1)</script>'), false);
+  assert.equal(html.includes('<img src=x onerror=alert(1)>'), false);
+  assert.equal(html.includes('HALF50<b>'), false);
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('HALF50&lt;b&gt;'));
+  assert.ok(html.includes('GST &amp; Gateway Charge'));
+  assert.ok(html.includes('LUM-LIFE-AB12-CD34'));
+  assert.ok(html.includes('Lifetime Active'));
+});
+
+
 
 

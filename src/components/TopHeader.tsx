@@ -1,24 +1,28 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, ChevronDown, Menu, Plus } from 'lucide-react';
+import { Check, CheckCircle2, ChevronDown, Lock, Menu, Plus } from 'lucide-react';
 import type { CustomEndpoint } from '../types';
 
 interface TopHeaderProps {
   endpoints: CustomEndpoint[];
   activeEndpoint: CustomEndpoint | undefined;
   activeModelId: string;
+  licenseUnlocked: boolean;
   onOpenMobileSidebar: () => void;
   onSelectEndpointAndModel: (endpointId: string, modelId: string) => void;
   onOpenSettings: () => void;
+  onOpenLicenseModal: () => void;
 }
 
 export function TopHeader({
   endpoints,
   activeEndpoint,
   activeModelId,
+  licenseUnlocked,
   onOpenMobileSidebar,
   onSelectEndpointAndModel,
   onOpenSettings,
+  onOpenLicenseModal,
 }: TopHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -165,6 +169,45 @@ export function TopHeader({
           </AnimatePresence>
         </div>
       </div>
+
+      {/* Right: One-Time Lifetime License Status Badge */}
+      <button
+        type="button"
+        onClick={onOpenLicenseModal}
+        aria-label={
+          licenseUnlocked
+            ? 'Lifetime Pro · Unlimited'
+            : 'Free Preview · Unlock Lifetime'
+        }
+        title={
+          licenseUnlocked
+            ? 'Lifetime Pro ✓ · Unlimited — View License & Receipt'
+            : 'Free Preview · Unlock Lumina Lifetime Access (₹159 One-Time)'
+        }
+        className={`h-9 px-3 sm:px-3.5 rounded-full border inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] ${
+          licenseUnlocked
+            ? 'bg-emerald-500/10 hover:bg-emerald-500/15 border-emerald-500/35 text-emerald-700 dark:text-emerald-300'
+            : 'bg-[#F0F4F9]/95 dark:bg-[#1E1F20]/95 hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] border-[#4285F4]/40 text-[#1F1F1F] dark:text-[#E3E3E3]'
+        }`}
+      >
+        {licenseUnlocked ? (
+          <>
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+            <span className="font-semibold">Lifetime Pro ✓</span>
+            <span className="hidden sm:inline opacity-75">· Unlimited</span>
+          </>
+        ) : (
+          <>
+            <Lock className="w-3.5 h-3.5 text-[#4285F4] shrink-0" />
+            <span className="hidden sm:inline text-[#5F6368] dark:text-[#9AA0A6]">
+              Free Preview ·
+            </span>
+            <span className="font-semibold text-[#1A73E8] dark:text-[#8AB4F8]">
+              Unlock Lifetime
+            </span>
+          </>
+        )}
+      </button>
     </header>
   );
 }
