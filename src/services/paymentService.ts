@@ -6,7 +6,10 @@ import type {
 } from '../types';
 
 export const BACKEND_URL = 'https://lumina-payment-backend.onrender.com';
-export const RAZORPAY_KEY_ID = 'rzp_test_U4WQtEdNsl9GhH';
+export const RAZORPAY_KEY_ID =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? String(import.meta.env.VITE_RAZORPAY_KEY_ID || '').trim()
+    : '';
 export const RAZORPAY_MERCHANT_NAME = 'Taryxon Ventures';
 export const RAZORPAY_MERCHANT_DESCRIPTION = 'Lumina AI — Lifetime Access (One-Time)';
 
@@ -653,10 +656,9 @@ export interface CreateOrderResponse {
 export async function createRazorpayOrder(
   backendBaseUrl: string,
   payload: {
-    planId: LifetimeLicensePlan['id'];
-    amountPaise: number;
-    method: IndianPaymentMethod;
     referralCode?: string | null;
+    planId?: LifetimeLicensePlan['id'];
+    method?: IndianPaymentMethod;
     userId?: string;
     userEmail?: string;
   },
@@ -669,6 +671,8 @@ export async function createRazorpayOrder(
       ? window.setTimeout(() => controller.abort(), 75000)
       : undefined;
 
+  const appliedCode = payload.referralCode ? payload.referralCode.trim() : null;
+
   let res: Response;
   try {
     res = await fetch(`${base}/api/payments/create-order`, {
@@ -679,13 +683,7 @@ export async function createRazorpayOrder(
         ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
       },
       body: JSON.stringify({
-        planId: payload.planId,
-        amount: payload.amountPaise,
-        currency: 'INR',
-        method: payload.method,
-        referral_code: payload.referralCode ? payload.referralCode.trim() : null,
-        userId: payload.userId,
-        userEmail: payload.userEmail,
+        referral_code: appliedCode || null,
       }),
     });
   } catch (err) {
@@ -715,26 +713,26 @@ export async function createRazorpayOrder(
   const rawData = (await res.json()) as {
     order_id?: string;
     id?: string;
-    amount?: number;
+    amount?: number | string;
     currency?: string;
     key_id?: string;
     key?: string;
-    order?: { id?: string; amount?: number; currency?: string };
+    order?: { id?: string; amount?: number | string; currency?: string };
   };
   const resolvedOrderId = rawData.order_id || rawData.id || rawData.order?.id;
   if (!resolvedOrderId || typeof resolvedOrderId !== 'string') {
     throw new Error('Backend /api/payments/create-order did not return a valid order_id.');
   }
-  const resolvedAmount =
-    typeof rawData.amount === 'number'
-      ? rawData.amount
-      : typeof rawData.order?.amount === 'number'
-        ? rawData.order.amount
-        : payload.amountPaise;
+
+  const rawAmount = rawData.amount ?? rawData.order?.amount;
+  const resolvedAmount = typeof rawAmount === 'string' ? Number(rawAmount) : rawAmount;
+  if (typeof resolvedAmount !== 'number' || !Number.isFinite(resolvedAmount) || resolvedAmount <= 0) {
+    throw new Error('Backend /api/payments/create-order did not return a valid order amount.');
+  }
 
   return {
     order_id: resolvedOrderId,
-    amount: resolvedAmount,
+    amount: Math.round(resolvedAmount),
     currency: 'INR',
     key_id:
       typeof rawData.key_id === 'string' && rawData.key_id.trim()
@@ -823,7 +821,6 @@ export async function executeLiveRazorpayLifetimePayment(params: {
   onStageChange?: (stage: LivePaymentStage) => void;
 }): Promise<LiveRazorpayLifetimeSuccess | LiveRazorpayLifetimeError> {
   const plan = params.plan ?? LUMINA_LIFETIME_PLAN;
-  const summary = calculateLifetimeOrderSummary(plan, params.discountPercent ?? 0);
   const effectiveBackendUrl = (params.backendBaseUrl || '').trim() || BACKEND_URL;
 
   let coldStartTimer: number | undefined;
@@ -841,12 +838,7 @@ export async function executeLiveRazorpayLifetimePayment(params: {
       createRazorpayOrder(
         effectiveBackendUrl,
         {
-          planId: plan.id,
-          amountPaise: summary.amountPaise,
-          method: params.method,
           referralCode: params.referralCode || null,
-          userId: params.userId,
-          userEmail: params.userEmail,
         },
         params.authToken
       ),
@@ -868,7 +860,16 @@ export async function executeLiveRazorpayLifetimePayment(params: {
       typeof import.meta !== 'undefined' && import.meta.env
         ? String(import.meta.env.VITE_RAZORPAY_KEY_ID || '').trim()
         : '';
-    const keyId = order.key_id || envKeyId || RAZORPAY_KEY_ID;
+    const keyId = (order.key_id || envKeyId || RAZORPAY_KEY_ID).trim();
+
+    if (!keyId || !/^rzp_(live|test)_[A-Za-z0-9]+$/.test(keyId)) {
+      return {
+        ok: false,
+        orderId: order.order_id,
+        error:
+          'Razorpay Key ID is not configured yet. Set VITE_RAZORPAY_KEY_ID in Settings → Secrets (or return key_id from your Render backend), and keep RAZORPAY_KEY_SECRET strictly on your Render backend.',
+      };
+    }
 
     const checkoutResponse = await new Promise<
       | { ok: true; response: RazorpayHandlerResponse }

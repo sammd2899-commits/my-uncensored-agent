@@ -203,16 +203,14 @@ export function LicenseReceiptPanel({
               </span>{' '}
               · {activeReceipt.methodLabel}
             </div>
-            {activeReceipt.mode === 'demo' && (
-              <button
-                type="button"
-                onClick={handleResetDemoLicense}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-rose-500 transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset Demo License</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleResetDemoLicense}
+              className="inline-flex items-center gap-1 text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-rose-500 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Revoke / Reset License (Testing)</span>
+            </button>
           </div>
         </div>
       ) : (

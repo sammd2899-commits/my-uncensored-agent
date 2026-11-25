@@ -14,7 +14,6 @@ import {
   IndianRupee,
   Loader2,
   Lock,
-  QrCode,
   RefreshCw,
   ShieldCheck,
   Smartphone,
@@ -31,8 +30,6 @@ import type {
 } from '../types';
 import {
   BACKEND_URL,
-  buildUpiDeepLink,
-  buildUpiQrMatrix,
   calculateLifetimeOrderSummary,
   createDemoOrderRef,
   createDemoPaymentRef,
@@ -162,16 +159,15 @@ function UpiBrandIcon({ appId }: { appId: 'gpay' | 'phonepe' | 'paytm' | 'bhim' 
 
 export function IndianCheckoutModal({
   open,
-  paymentMode,
   backendUrl,
   authUser,
   onClose,
   onBackToPlan,
-  onTogglePaymentMode,
   onPaymentSuccess,
   onPaymentFailed,
   onLaunchKaggleWizard,
 }: IndianCheckoutModalProps) {
+  const paymentMode: PaymentMode = 'live';
   const [method, setMethod] = useState<IndianPaymentMethod>('upi');
   const [phase, setPhase] = useState<CheckoutPhase>('idle');
   const [liveStage, setLiveStage] = useState<LivePaymentStage>('creating-order');
@@ -300,18 +296,6 @@ export function IndianCheckoutModal({
   );
 
   const isFreeUnlock = Boolean(appliedReferral && summary.totalInr === 0);
-
-  const upiDeepLink = useMemo(
-    () =>
-      buildUpiDeepLink(
-        orderRef,
-        LUMINA_LIFETIME_PLAN,
-        appliedReferral?.discountPercent ?? 0
-      ),
-    [orderRef, appliedReferral]
-  );
-
-  const qrMatrix = useMemo(() => buildUpiQrMatrix(upiDeepLink), [upiDeepLink]);
 
   const detectedCardNetwork = useMemo(
     () => detectIndianCardNetwork(cardNumber),
@@ -665,9 +649,7 @@ export function IndianCheckoutModal({
                       INR (₹) One-Time Checkout
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span className="truncate">
-                      {paymentMode === 'demo' ? 'Demo / Sandbox Preview' : 'Razorpay Gateway'}
-                    </span>
+                    <span className="truncate">Razorpay Gateway</span>
                   </div>
                   <h2
                     id="indian-checkout-title"
@@ -679,37 +661,6 @@ export function IndianCheckoutModal({
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                {phase === 'idle' && (
-                  <div
-                    role="group"
-                    aria-label="Checkout mode"
-                    className="hidden sm:inline-flex items-center p-0.5 rounded-lg bg-[#F0F4F9] dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537]"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onTogglePaymentMode('demo')}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                        paymentMode === 'demo'
-                          ? 'bg-white dark:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3]'
-                          : 'text-[#5F6368] dark:text-[#9AA0A6]'
-                      }`}
-                    >
-                      Demo
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onTogglePaymentMode('live')}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                        paymentMode === 'live'
-                          ? 'bg-white dark:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3]'
-                          : 'text-[#5F6368] dark:text-[#9AA0A6]'
-                      }`}
-                    >
-                      Live
-                    </button>
-                  </div>
-                )}
-
                 <button
                   type="button"
                   onClick={onClose}
@@ -782,51 +733,16 @@ export function IndianCheckoutModal({
                     <div className="rounded-2xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] p-5 space-y-5">
                       {/* A) UPI (Default) */}
                       {method === 'upi' && (
-                        <div className="space-y-5">
-                          <div className="flex flex-col sm:flex-row gap-5 items-center sm:items-start">
-                            {/* Dynamic UPI QR Code Preview */}
-                            <div className="shrink-0 flex flex-col items-center">
-                              <div className="p-3 rounded-2xl bg-white border border-[#DDE3EA] shadow-xs">
-                                <svg
-                                  viewBox="0 0 21 21"
-                                  className="w-36 h-36"
-                                  role="img"
-                                  aria-label={`UPI QR Code for ${formatInr(summary.totalInr)}`}
-                                >
-                                  <rect width="21" height="21" fill="#FFFFFF" />
-                                  {qrMatrix.map((row, rIdx) =>
-                                    row.map((filled, cIdx) =>
-                                      filled ? (
-                                        <rect
-                                          key={`${rIdx}-${cIdx}`}
-                                          x={cIdx}
-                                          y={rIdx}
-                                          width={1}
-                                          height={1}
-                                          fill="#111827"
-                                        />
-                                      ) : null
-                                    )
-                                  )}
-                                </svg>
-                              </div>
-                              <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-[#5F6368] dark:text-[#9AA0A6]">
-                                <QrCode className="w-3.5 h-3.5 text-[#4285F4]" />
-                                <span>Scan with any Indian UPI App</span>
-                              </div>
+                        <div className="space-y-4">
+                          <div>
+                            <div className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                              Pay via UPI (Instant)
                             </div>
-
-                            {/* UPI ID Input & Quick-Tap App Chips */}
-                            <div className="flex-1 min-w-0 w-full space-y-4">
-                              <div>
-                                <div className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
-                                  Pay via UPI ID / QR (Instant)
-                                </div>
-                                <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
-                                  Zero convenience fee. Select your UPI app or enter your VPA
-                                  below to receive a collect request.
-                                </p>
-                              </div>
+                            <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
+                              Zero convenience fee. Select your UPI app or enter your UPI ID
+                              below—live UPI QR is also available inside Razorpay Checkout.
+                            </p>
+                          </div>
 
                               {/* Quick-Tap Chips: Google Pay, PhonePe, Paytm, BHIM + Other UPI Apps */}
                               <div className="space-y-2">
@@ -896,8 +812,6 @@ export function IndianCheckoutModal({
                                   className="w-full h-11 px-3.5 rounded-xl bg-[#F8FAFD] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
                                 />
                               </div>
-                            </div>
-                          </div>
                         </div>
                       )}
 
@@ -1454,36 +1368,6 @@ export function IndianCheckoutModal({
                       ? `Order Ref: ${orderRef}`
                       : `Gateway: ${(backendUrl || BACKEND_URL).replace(/^https?:\/\//, '')}`}
                   </div>
-
-                  {paymentMode === 'demo' && !isFreeUnlock && (
-                    <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleRecordSuccess(
-                            orderRef,
-                            createDemoPaymentRef(),
-                            generateLicenseId()
-                          )
-                        }
-                        className="h-11 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>Approve Payment Now</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleRecordFailure(
-                            'Payment declined by bank / UPI app (Demo simulation).'
-                          )
-                        }
-                        className="h-11 px-4 rounded-xl border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-sm font-medium transition-colors cursor-pointer"
-                      >
-                        Simulate Failure
-                      </button>
-                    </div>
-                  )}
                 </div>
               )}
 

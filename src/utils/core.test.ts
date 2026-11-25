@@ -672,7 +672,8 @@ test('One-Time Lifetime License INR service calculates GST, detects RuPay/Visa/M
   const { DEFAULT_LICENSE_STATE } = await import('./storage');
 
   assert.equal(BACKEND_URL, 'https://lumina-payment-backend.onrender.com');
-  assert.equal(RAZORPAY_KEY_ID, 'rzp_test_U4WQtEdNsl9GhH');
+  assert.equal(typeof RAZORPAY_KEY_ID, 'string');
+  assert.notEqual(RAZORPAY_KEY_ID, 'PASTE_YOUR_RZP_LIVE_KEY_ID');
   assert.equal(RAZORPAY_MERCHANT_NAME, 'Taryxon Ventures');
   assert.equal(RAZORPAY_MERCHANT_DESCRIPTION, 'Lumina AI — Lifetime Access (One-Time)');
   assert.equal(DEFAULT_LICENSE_STATE.paymentMode, 'live');

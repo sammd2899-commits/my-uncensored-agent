@@ -277,6 +277,29 @@ export default function App() {
   useEffect(() => {
     if (canPersistLocally) saveLicenseState(license);
   }, [canPersistLocally, license]);
+
+  // One-time test revocation requested for mohdsameerabbasi9917@gmail.com
+  useEffect(() => {
+    const email = (authUser?.email || license.activeReceipt?.userEmail || '').trim().toLowerCase();
+    if (email !== 'mohdsameerabbasi9917@gmail.com') return;
+    const revokeFlagKey = 'lumina_revoke_once_20261125_v1';
+    try {
+      if (window.localStorage.getItem(revokeFlagKey) === '1') return;
+      window.localStorage.setItem(revokeFlagKey, '1');
+    } catch {
+      return;
+    }
+    if (license.unlocked || license.licenseId || license.activeReceipt) {
+      setLicense((prev) => ({
+        ...prev,
+        unlocked: false,
+        licenseId: null,
+        unlockedAt: null,
+        activeReceipt: null,
+      }));
+    }
+  }, [authUser?.email, license.unlocked, license.licenseId, license.activeReceipt]);
+
   useEffect(() => {
     if (canPersistLocally) saveOnboardingCompleted(onboardingCompleted);
   }, [canPersistLocally, onboardingCompleted]);
