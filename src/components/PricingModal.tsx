@@ -3,14 +3,11 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
-  Award,
   Check,
   CheckCircle2,
   Cpu,
   IndianRupee,
   Infinity as InfinityIcon,
-  Receipt,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import type { LicenseState, PaymentMode } from '../types';
@@ -36,7 +33,6 @@ export function PricingModal({
   onClose,
   onProceedToCheckout,
   onTogglePaymentMode,
-  onOpenLicenseReceipt,
   onOpenKaggleWizard,
 }: PricingModalProps) {
   useEffect(() => {
@@ -81,18 +77,9 @@ export function PricingModal({
             {/* Header */}
             <div className="px-5 sm:px-7 py-5 border-b border-[#DDE3EA] dark:border-[#333537] flex items-start justify-between gap-4 shrink-0">
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-[#5F6368] dark:text-[#9AA0A6]">
-                  <span className="font-medium text-[#1A73E8] dark:text-[#8AB4F8]">
-                    India (INR ₹)
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>One-Time Fee · No Subscriptions</span>
-                  <span aria-hidden="true">·</span>
-                  <span>No Credit Limits</span>
-                </div>
                 <h2
                   id="lifetime-pricing-title"
-                  className="text-xl sm:text-2xl font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3] mt-1"
+                  className="text-xl sm:text-2xl font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3]"
                 >
                   {license.unlocked
                     ? 'Lifetime Pro Active'
@@ -168,7 +155,7 @@ export function PricingModal({
               {/* Single Clear One-Time Lifetime Plan Card */}
               <div className="rounded-2xl p-6 sm:p-7 bg-[#F8FAFD] dark:bg-[#1E1F20]/95 border border-[#4285F4]/60 dark:border-[#4285F4]/55 shadow-lg shadow-[#4285F4]/10 space-y-5">
                 <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="space-y-1.5 max-w-md">
+                  <div className="space-y-1.5 min-w-0 max-w-md">
                     <div className="flex items-center gap-2 text-xs font-medium text-[#1A73E8] dark:text-[#8AB4F8]">
                       <InfinityIcon className="w-4 h-4 shrink-0" />
                       <span>One-Time Lifetime License</span>
@@ -176,19 +163,15 @@ export function PricingModal({
                     <h3 className="text-xl sm:text-2xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] tracking-tight">
                       {LUMINA_LIFETIME_PLAN.name}
                     </h3>
-                    <p className="text-sm text-[#5F6368] dark:text-[#9AA0A6] leading-relaxed">
-                      Pay once, use unlimited forever. Connect your own free Kaggle T4 x2 GPU
-                      notebook via Ngrok—no recurring subscriptions and no token or credit meters.
-                    </p>
                   </div>
 
-                  <div className="text-left sm:text-right shrink-0">
+                  <div className="text-left sm:text-right w-full sm:w-auto min-w-0 max-w-full">
                     <div className="flex items-baseline sm:justify-end gap-1">
                       <span className="text-3xl sm:text-4xl font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3] font-mono tabular-nums">
                         {formatInr(LUMINA_LIFETIME_PLAN.priceInr, false)}
                       </span>
                     </div>
-                    <div className="text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+                    <div className="text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 break-words whitespace-normal leading-relaxed">
                       One-Time Fee (+{formatInr(summary.gstInr, false)} GST &amp; Gateway Charge · Total{' '}
                       <span className="font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3]">
                         {formatInr(summary.totalInr, false)}
@@ -219,74 +202,32 @@ export function PricingModal({
                 {/* Primary Action */}
                 <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                   {license.unlocked ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          onOpenKaggleWizard();
-                        }}
-                        className="flex-1 h-12 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[0.9375rem] font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <Cpu className="w-4 h-4 shrink-0" />
-                        <span>Open Kaggle Free GPU Setup Wizard</span>
-                        <ArrowRight className="w-4 h-4 shrink-0" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          onOpenLicenseReceipt();
-                        }}
-                        className="h-12 px-4 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#3A3C3F] text-[0.9375rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <Receipt className="w-4 h-4 text-[#4285F4]" />
-                        <span>View License &amp; Receipt</span>
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenKaggleWizard();
+                      }}
+                      className="w-full max-w-full overflow-hidden sm:flex-1 min-h-[54px] sm:min-h-[48px] py-3.5 sm:py-0 sm:h-12 px-4 sm:px-5 rounded-2xl sm:rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-sm sm:text-[0.9375rem] font-semibold sm:font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer text-center leading-tight shadow-md shadow-[#1A73E8]/25 sm:shadow-none"
+                    >
+                      <Cpu className="w-4 h-4 shrink-0" />
+                      <span className="min-w-0">Open Kaggle Setup Guide</span>
+                      <ArrowRight className="w-4 h-4 shrink-0" />
+                    </button>
                   ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={onProceedToCheckout}
-                        className="flex-1 h-12 px-5 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[0.9375rem] font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <IndianRupee className="w-4 h-4 shrink-0" />
-                        <span>
-                          Unlock Lifetime Access — {formatInr(LUMINA_LIFETIME_PLAN.priceInr, false)}
-                        </span>
-                        <ArrowRight className="w-4 h-4 shrink-0" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          onOpenLicenseReceipt();
-                        }}
-                        className="h-12 px-4 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#3A3C3F] text-xs font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <Award className="w-4 h-4 text-[#4285F4]" />
-                        <span>License &amp; Receipt</span>
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={onProceedToCheckout}
+                      className="w-full max-w-full overflow-hidden sm:flex-1 min-h-[54px] sm:min-h-[48px] py-3.5 sm:py-0 sm:h-12 px-4 sm:px-5 rounded-2xl sm:rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-sm sm:text-[0.9375rem] font-semibold sm:font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer text-center leading-tight shadow-md shadow-[#1A73E8]/25 sm:shadow-none"
+                    >
+                      <IndianRupee className="w-4 h-4 shrink-0" />
+                      <span className="min-w-0">
+                        Unlock Lifetime — {formatInr(LUMINA_LIFETIME_PLAN.priceInr, false)}
+                      </span>
+                      <ArrowRight className="w-4 h-4 shrink-0" />
+                    </button>
                   )}
                 </div>
-              </div>
-
-              {/* Trust Footer */}
-              <div className="pt-1 flex flex-wrap items-center justify-between gap-3 text-xs text-[#5F6368] dark:text-[#9AA0A6]">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-                  <span>
-                    INR (₹) Only · UPI, RuPay/Visa/Mastercard, Indian NetBanking &amp; Wallets ·
-                    Secured by Razorpay
-                  </span>
-                </div>
-                <span className="font-mono text-[11px]">
-                  {license.paymentMode === 'demo'
-                    ? 'Sandbox Preview Mode'
-                    : 'Razorpay Gateway Mode'}
-                </span>
               </div>
             </div>
           </motion.div>
