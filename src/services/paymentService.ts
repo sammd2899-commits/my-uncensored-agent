@@ -421,6 +421,17 @@ export interface ReferralValidationResult {
   message?: string;
 }
 
+export function prewarmPaymentServer(backendBaseUrl: string): void {
+  try {
+    const base = normalizeBackendBaseUrl(backendBaseUrl);
+    void fetch(`${base}/`, { method: 'GET', mode: 'cors' }).catch(() => {
+      // Best-effort silent pre-warm for Render free-tier cold start
+    });
+  } catch {
+    // Ignore invalid URL during best-effort pre-warm
+  }
+}
+
 export async function validateReferralCode(
   backendBaseUrl: string,
   rawCode: string,
@@ -447,8 +458,8 @@ export async function validateReferralCode(
       ? window.setTimeout(() => onWakingServer(), 3500)
       : undefined;
 
-  try {
-    const res = await fetch(`${base}/api/payments/validate-referral`, {
+  const postValidate = () =>
+    fetch(`${base}/api/payments/validate-referral`, {
       method: 'POST',
       signal: controller.signal,
       headers: {
@@ -456,6 +467,34 @@ export async function validateReferralCode(
       },
       body: JSON.stringify({ code }),
     });
+
+  try {
+    let res: Response;
+    try {
+      res = await postValidate();
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        onWakingServer?.();
+        await new Promise((r) => setTimeout(r, 2500));
+        res = await postValidate();
+      }
+    } catch (firstErr) {
+      if (firstErr instanceof Error && firstErr.name === 'AbortError') {
+        throw firstErr;
+      }
+      // Retry once after a brief pause in case Render returned a cold-start connection reset
+      onWakingServer?.();
+      await new Promise((r) => setTimeout(r, 2500));
+      res = await postValidate();
+    }
+
+    if (res.status === 404) {
+      return {
+        valid: false,
+        code,
+        discountPercent: 0,
+        message: 'Referral endpoint not deployed on payment server yet. Push updated main.py to Render.',
+      };
+    }
 
     const data = (await res.json().catch(() => ({}))) as {
       valid?: boolean;

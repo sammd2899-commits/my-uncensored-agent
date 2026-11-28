@@ -45,6 +45,7 @@ import {
   LUMINA_LIFETIME_PLAN,
   OTHER_INDIAN_BANKS,
   POPULAR_INDIAN_BANKS,
+  prewarmPaymentServer,
   RAZORPAY_MERCHANT_NAME,
   redeemFreeReferral,
   validateCardExpiry,
@@ -242,7 +243,8 @@ export function IndianCheckoutModal({
     setReferralWakingServer(false);
     setReferralError(null);
     clearSensitiveFields();
-  }, [open]);
+    prewarmPaymentServer(backendUrl || BACKEND_URL);
+  }, [open, backendUrl]);
 
   // Automatically launch Post-Payment Kaggle Free GPU Setup Wizard shortly after payment verifies
   useEffect(() => {

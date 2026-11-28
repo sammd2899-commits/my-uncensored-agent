@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lumina-shell-v1';
+const CACHE_NAME = 'lumina-shell-v2';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -59,7 +59,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response && response.ok && url.pathname === '/') {
+          if (response && response.ok && url.pathname === '/' && !url.search) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy)).catch(() => {});
           }

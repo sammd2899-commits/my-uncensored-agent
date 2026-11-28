@@ -39,10 +39,51 @@ import {
 let cachedKey = '';
 let cachedClient: SupabaseClient | null = null;
 
+// Resilient storage adapter so restricted mobile browsers / Private Safari never crash auth
+const memoryAuthFallback = new Map<string, string>();
+const safeAuthStorage = {
+  getItem(key: string): string | null {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        return window.localStorage.getItem(key);
+      }
+    } catch {
+      // Fall through to in-memory store
+    }
+    return memoryAuthFallback.get(key) ?? null;
+  },
+  setItem(key: string, value: string): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(key, value);
+        return;
+      }
+    } catch {
+      // Fall through to in-memory store
+    }
+    memoryAuthFallback.set(key, value);
+  },
+  removeItem(key: string): void {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.removeItem(key);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    memoryAuthFallback.delete(key);
+  },
+};
+
 export function isSupabaseConfigured(config: SupabaseConfig): boolean {
   const url = config.url.trim();
   const key = config.anonKey.trim();
   return Boolean(url && key && /^https?:\/\//i.test(url));
+}
+
+export function getAuthRedirectUrl(): string | undefined {
+  if (typeof window === 'undefined' || !window.location?.origin) return undefined;
+  return `${window.location.origin}/`;
 }
 
 export function getSupabaseClient(config: SupabaseConfig): SupabaseClient | null {
@@ -55,6 +96,8 @@ export function getSupabaseClient(config: SupabaseConfig): SupabaseClient | null
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
+      flowType: 'pkce',
+      storage: safeAuthStorage,
     },
   });
   return cachedClient;
@@ -68,20 +111,350 @@ function toAuthProfile(session: Session | null): AuthUserProfile | null {
   };
 }
 
+export type StructuredAuthErrorCode =
+  | 'email_not_confirmed'
+  | 'user_already_exists'
+  | 'invalid_credentials'
+  | 'rate_limited'
+  | 'weak_password'
+  | 'signup_disabled'
+  | 'otp_expired'
+  | 'network_error'
+  | 'not_configured'
+  | 'unknown';
+
+export interface FormattedAuthError {
+  message: string;
+  code: StructuredAuthErrorCode;
+  rawCode?: string;
+}
+
+export function formatSupabaseAuthError(err: unknown, fallback = 'Authentication failed.'): FormattedAuthError {
+  const errObj = err && typeof err === 'object' ? (err as { message?: string; code?: string; status?: number; error_description?: string }) : null;
+  const rawMessage = (
+    (errObj?.message || errObj?.error_description || (typeof err === 'string' ? err : '')) ||
+    fallback
+  ).trim();
+  const rawCode = typeof errObj?.code === 'string' && errObj.code.trim() ? errObj.code.trim() : undefined;
+  const status = typeof errObj?.status === 'number' ? errObj.status : undefined;
+  const lower = `${rawCode || ''} ${rawMessage}`.toLowerCase();
+
+  const codeTag = rawCode ? ` (${rawCode})` : status ? ` (HTTP ${status})` : '';
+
+  if (lower.includes('email not confirmed') || rawCode === 'email_not_confirmed') {
+    return {
+      code: 'email_not_confirmed',
+      rawCode: rawCode || 'email_not_confirmed',
+      message: `${rawMessage}${codeTag}. Please check your inbox and spam folder to confirm your email, or use "Resend confirmation email" below.`,
+    };
+  }
+
+  if (
+    rawCode === 'user_already_exists' ||
+    rawCode === 'email_exists' ||
+    lower.includes('user already registered') ||
+    lower.includes('already been registered') ||
+    lower.includes('already exists')
+  ) {
+    return {
+      code: 'user_already_exists',
+      rawCode: rawCode || 'user_already_exists',
+      message: `An account with this email already exists${codeTag}. Please sign in or use Forgot Password.`,
+    };
+  }
+
+  if (
+    rawCode === 'invalid_credentials' ||
+    lower.includes('invalid login credentials') ||
+    lower.includes('invalid email or password')
+  ) {
+    return {
+      code: 'invalid_credentials',
+      rawCode: rawCode || 'invalid_credentials',
+      message: `${rawMessage}${codeTag}. Double-check your email & password, confirm your email if you just signed up, or reset your password.`,
+    };
+  }
+
+  if (
+    status === 429 ||
+    rawCode === 'over_email_send_rate_limit' ||
+    rawCode === 'over_request_rate_limit' ||
+    lower.includes('rate limit') ||
+    lower.includes('too many requests') ||
+    lower.includes('for security purposes, you can only request this')
+  ) {
+    return {
+      code: 'rate_limited',
+      rawCode: rawCode || 'over_request_rate_limit',
+      message: `${rawMessage}${codeTag}. Please wait about 60 seconds before trying again.`,
+    };
+  }
+
+  if (rawCode === 'weak_password' || lower.includes('password should be at least') || lower.includes('weak password')) {
+    return {
+      code: 'weak_password',
+      rawCode: rawCode || 'weak_password',
+      message: `${rawMessage}${codeTag}.`,
+    };
+  }
+
+  if (rawCode === 'signup_disabled' || lower.includes('signups not allowed')) {
+    return {
+      code: 'signup_disabled',
+      rawCode: rawCode || 'signup_disabled',
+      message: `${rawMessage}${codeTag}. New user sign-ups are currently disabled in Supabase Auth settings.`,
+    };
+  }
+
+  if (
+    rawCode === 'otp_expired' ||
+    rawCode === 'flow_state_expired' ||
+    rawCode === 'flow_state_not_found' ||
+    lower.includes('expired') ||
+    lower.includes('invalid flow state') ||
+    lower.includes('pkce') ||
+    lower.includes('code verifier')
+  ) {
+    return {
+      code: 'otp_expired',
+      rawCode: rawCode || 'otp_expired',
+      message: `${rawMessage}${codeTag}. Your email link has expired or was opened in a different browser — please sign in or request a fresh confirmation/reset link.`,
+    };
+  }
+
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('network request failed') ||
+    lower.includes('load failed') ||
+    lower.includes('cors')
+  ) {
+    return {
+      code: 'network_error',
+      rawCode: rawCode || 'network_error',
+      message: `Could not reach authentication server (${rawMessage}). Check your internet connection and verify VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are configured.`,
+    };
+  }
+
+  return {
+    code: 'unknown',
+    rawCode,
+    message: codeTag && !rawMessage.includes(codeTag) ? `${rawMessage}${codeTag}` : rawMessage,
+  };
+}
+
+function cleanAuthParamsFromUrl(): void {
+  if (typeof window === 'undefined' || !window.history?.replaceState) return;
+  try {
+    const url = new URL(window.location.href);
+    const paramsToStrip = ['code', 'error', 'error_code', 'error_description', 'type', 'token_hash'];
+    let changed = false;
+    for (const p of paramsToStrip) {
+      if (url.searchParams.has(p)) {
+        url.searchParams.delete(p);
+        changed = true;
+      }
+    }
+    if (
+      url.hash &&
+      /(?:access_token|refresh_token|error|error_code|error_description|type=recovery|type=signup)/i.test(
+        url.hash
+      )
+    ) {
+      url.hash = '';
+      changed = true;
+    }
+    if (changed) {
+      const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState({}, document.title, nextUrl || '/');
+    }
+  } catch {
+    // Ignore history errors
+  }
+}
+
+export function extractAuthCallbackParamsFromUrl(): {
+  code: string | null;
+  error: string | null;
+  errorCode: string | null;
+  type: string | null;
+} {
+  if (typeof window === 'undefined') {
+    return { code: null, error: null, errorCode: null, type: null };
+  }
+  try {
+    const searchParams = new URLSearchParams(window.location.search);
+    const rawHash = window.location.hash.startsWith('#')
+      ? window.location.hash.slice(1)
+      : window.location.hash;
+    const hashParams = new URLSearchParams(rawHash);
+
+    const code = searchParams.get('code');
+    const errorDesc =
+      searchParams.get('error_description') ||
+      hashParams.get('error_description') ||
+      searchParams.get('error') ||
+      hashParams.get('error');
+    const errorCode = searchParams.get('error_code') || hashParams.get('error_code');
+    const type = searchParams.get('type') || hashParams.get('type');
+
+    return {
+      code: code && code.trim() ? code.trim() : null,
+      error: errorDesc && errorDesc.trim() ? errorDesc.replace(/\+/g, ' ').trim() : null,
+      errorCode: errorCode && errorCode.trim() ? errorCode.trim() : null,
+      type: type && type.trim() ? type.trim() : null,
+    };
+  } catch {
+    return { code: null, error: null, errorCode: null, type: null };
+  }
+}
+
 // ============================================================
 // Supabase Auth Helpers
 // ============================================================
 
-export async function getCurrentAuthUser(config: SupabaseConfig): Promise<AuthUserProfile | null> {
+export interface InitialAuthResolution {
+  user: AuthUserProfile | null;
+  authError: string | null;
+  authNotice: string | null;
+  isPasswordRecovery: boolean;
+}
+
+/**
+ * Resolves initial Supabase session safely on startup:
+ * 1. Surfaces URL auth callback errors (expired confirmation link, OAuth errors) instead of failing silently.
+ * 2. Exchanges PKCE ?code= if still present in the URL.
+ * 3. Verifies cached sessions against Supabase Auth so stale/revoked tokens in localStorage self-heal cleanly.
+ */
+export async function resolveInitialAuthSession(
+  config: SupabaseConfig
+): Promise<InitialAuthResolution> {
   const client = getSupabaseClient(config);
-  if (!client) return null;
-  try {
-    const { data, error } = await client.auth.getSession();
-    if (error) return null;
-    return toAuthProfile(data.session);
-  } catch {
-    return null;
+  if (!client) {
+    return { user: null, authError: null, authNotice: null, isPasswordRecovery: false };
   }
+
+  const urlParams = extractAuthCallbackParamsFromUrl();
+  if (urlParams.error) {
+    cleanAuthParamsFromUrl();
+    const formatted = formatSupabaseAuthError({
+      message: urlParams.error,
+      code: urlParams.errorCode || undefined,
+    });
+    return {
+      user: null,
+      authError: formatted.message,
+      authNotice: null,
+      isPasswordRecovery: false,
+    };
+  }
+
+  let isPasswordRecovery = urlParams.type === 'recovery';
+
+  try {
+    // Allow Supabase detectSessionInUrl / PKCE exchange to settle, or exchange ?code= explicitly if needed
+    let { data: sessionData, error: sessionError } = await client.auth.getSession();
+
+    if (!sessionData.session && urlParams.code) {
+      const exchangeRes = await client.auth.exchangeCodeForSession(urlParams.code);
+      cleanAuthParamsFromUrl();
+      if (exchangeRes.error) {
+        const formatted = formatSupabaseAuthError(
+          exchangeRes.error,
+          'Could not complete email or OAuth sign-in link.'
+        );
+        return {
+          user: null,
+          authError: formatted.message,
+          authNotice: null,
+          isPasswordRecovery: false,
+        };
+      }
+      sessionData = { session: exchangeRes.data.session };
+      sessionError = null;
+    } else if (urlParams.code || urlParams.type) {
+      cleanAuthParamsFromUrl();
+    }
+
+    if (sessionError) {
+      const lower = sessionError.message.toLowerCase();
+      if (lower.includes('refresh token') || lower.includes('invalid') || lower.includes('expired')) {
+        await client.auth.signOut({ scope: 'local' }).catch(() => {});
+        return {
+          user: null,
+          authError: null,
+          authNotice: 'Your previous session expired. Please sign in again.',
+          isPasswordRecovery: false,
+        };
+      }
+      return {
+        user: null,
+        authError: formatSupabaseAuthError(sessionError).message,
+        authNotice: null,
+        isPasswordRecovery: false,
+      };
+    }
+
+    const session = sessionData.session;
+    if (!session?.user?.id) {
+      return { user: null, authError: null, authNotice: null, isPasswordRecovery: false };
+    }
+
+    // Validate restored session token with Supabase Auth (auto-clears revoked/corrupt localStorage tokens)
+    const { data: userCheck, error: userCheckError } = await client.auth.getUser();
+    if (userCheckError) {
+      const status = (userCheckError as { status?: number }).status;
+      const lower = userCheckError.message.toLowerCase();
+      const isAuthInvalid =
+        status === 401 ||
+        status === 403 ||
+        lower.includes('jwt') ||
+        lower.includes('session') ||
+        lower.includes('user from sub claim') ||
+        lower.includes('not found') ||
+        lower.includes('refresh token');
+      if (isAuthInvalid) {
+        await client.auth.signOut({ scope: 'local' }).catch(() => {});
+        return {
+          user: null,
+          authError: null,
+          authNotice: 'Your previous session expired. Please sign in again.',
+          isPasswordRecovery: false,
+        };
+      }
+      // If it was only a transient offline/network error, keep the cached session usable
+      return {
+        user: toAuthProfile(session),
+        authError: null,
+        authNotice: null,
+        isPasswordRecovery,
+      };
+    }
+
+    const verifiedUser: AuthUserProfile = {
+      id: userCheck.user?.id || session.user.id,
+      email: userCheck.user?.email || session.user.email || '',
+    };
+
+    return {
+      user: verifiedUser,
+      authError: null,
+      authNotice: null,
+      isPasswordRecovery,
+    };
+  } catch (err) {
+    return {
+      user: null,
+      authError: formatSupabaseAuthError(err, 'Failed to restore authentication session.').message,
+      authNotice: null,
+      isPasswordRecovery: false,
+    };
+  }
+}
+
+export async function getCurrentAuthUser(config: SupabaseConfig): Promise<AuthUserProfile | null> {
+  const resolved = await resolveInitialAuthSession(config);
+  return resolved.user;
 }
 
 export function subscribeToAuthChanges(
@@ -102,23 +475,40 @@ export async function signInWithEmailPassword(
   config: SupabaseConfig,
   email: string,
   password: string
-): Promise<{ ok: true; user: AuthUserProfile } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; user: AuthUserProfile }
+  | { ok: false; error: string; errorCode?: StructuredAuthErrorCode }
+> {
   const client = getSupabaseClient(config);
-  if (!client) return { ok: false, error: 'Supabase is not configured.' };
-  try {
-    const { data, error } = await client.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-    if (error) return { ok: false, error: error.message };
-    const profile = toAuthProfile(data.session);
-    if (!profile) return { ok: false, error: 'Could not establish session. Please try again.' };
-    return { ok: true, user: profile };
-  } catch (err) {
+  if (!client) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Sign-in failed.',
+      error: 'Authentication service is not configured (missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY).',
+      errorCode: 'not_configured',
     };
+  }
+  try {
+    const normalizedEmail = email.trim().toLowerCase();
+    const { data, error } = await client.auth.signInWithPassword({
+      email: normalizedEmail,
+      password,
+    });
+    if (error) {
+      const formatted = formatSupabaseAuthError(error, 'Sign-in failed.');
+      return { ok: false, error: formatted.message, errorCode: formatted.code };
+    }
+    const profile = toAuthProfile(data.session);
+    if (!profile) {
+      return {
+        ok: false,
+        error: 'Signed in, but no active session token was returned. Please retry or check your email confirmation status.',
+        errorCode: 'unknown',
+      };
+    }
+    return { ok: true, user: profile };
+  } catch (err) {
+    const formatted = formatSupabaseAuthError(err, 'Sign-in failed.');
+    return { ok: false, error: formatted.message, errorCode: formatted.code };
   }
 }
 
@@ -128,16 +518,44 @@ export async function signUpWithEmailPassword(
   password: string
 ): Promise<
   | { ok: true; user: AuthUserProfile | null; needsEmailConfirmation: boolean }
-  | { ok: false; error: string }
+  | { ok: false; error: string; errorCode?: StructuredAuthErrorCode }
 > {
   const client = getSupabaseClient(config);
-  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  if (!client) {
+    return {
+      ok: false,
+      error: 'Authentication service is not configured (missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY).',
+      errorCode: 'not_configured',
+    };
+  }
   try {
+    const normalizedEmail = email.trim().toLowerCase();
+    const redirectTo = getAuthRedirectUrl();
     const { data, error } = await client.auth.signUp({
-      email: email.trim(),
+      email: normalizedEmail,
       password,
+      options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
     });
-    if (error) return { ok: false, error: error.message };
+    if (error) {
+      const formatted = formatSupabaseAuthError(error, 'Sign-up failed.');
+      return { ok: false, error: formatted.message, errorCode: formatted.code };
+    }
+
+    // Supabase returns a fake-success user with identities: [] when an account already exists and email confirm is ON
+    if (
+      data.user &&
+      Array.isArray(data.user.identities) &&
+      data.user.identities.length === 0 &&
+      !data.session
+    ) {
+      return {
+        ok: false,
+        error:
+          'An account with this email already exists (user_already_exists). Please sign in or use Forgot Password.',
+        errorCode: 'user_already_exists',
+      };
+    }
+
     const profile = toAuthProfile(data.session);
     return {
       ok: true,
@@ -145,10 +563,38 @@ export async function signUpWithEmailPassword(
       needsEmailConfirmation: !profile,
     };
   } catch (err) {
+    const formatted = formatSupabaseAuthError(err, 'Sign-up failed.');
+    return { ok: false, error: formatted.message, errorCode: formatted.code };
+  }
+}
+
+export async function resendConfirmationEmail(
+  config: SupabaseConfig,
+  email: string
+): Promise<{ ok: true } | { ok: false; error: string; errorCode?: StructuredAuthErrorCode }> {
+  const client = getSupabaseClient(config);
+  if (!client) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Sign-up failed.',
+      error: 'Authentication service is not configured.',
+      errorCode: 'not_configured',
     };
+  }
+  try {
+    const redirectTo = getAuthRedirectUrl();
+    const { error } = await client.auth.resend({
+      type: 'signup',
+      email: email.trim().toLowerCase(),
+      options: redirectTo ? { emailRedirectTo: redirectTo } : undefined,
+    });
+    if (error) {
+      const formatted = formatSupabaseAuthError(error, 'Could not resend confirmation email.');
+      return { ok: false, error: formatted.message, errorCode: formatted.code };
+    }
+    return { ok: true };
+  } catch (err) {
+    const formatted = formatSupabaseAuthError(err, 'Could not resend confirmation email.');
+    return { ok: false, error: formatted.message, errorCode: formatted.code };
   }
 }
 
@@ -159,16 +605,39 @@ export async function sendPasswordResetEmail(
   const client = getSupabaseClient(config);
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
   try {
-    const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
-    const { error } = await client.auth.resetPasswordForEmail(email.trim(), {
+    const redirectTo = getAuthRedirectUrl();
+    const { error } = await client.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
       redirectTo,
     });
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: formatSupabaseAuthError(error).message };
     return { ok: true };
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Could not send reset email.',
+      error: formatSupabaseAuthError(err, 'Could not send reset email.').message,
+    };
+  }
+}
+
+export async function updateUserPassword(
+  config: SupabaseConfig,
+  newPassword: string
+): Promise<{ ok: true; user: AuthUserProfile | null } | { ok: false; error: string }> {
+  const client = getSupabaseClient(config);
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  try {
+    const { data, error } = await client.auth.updateUser({ password: newPassword });
+    if (error) {
+      return { ok: false, error: formatSupabaseAuthError(error, 'Could not update password.').message };
+    }
+    const profile: AuthUserProfile | null = data.user?.id
+      ? { id: data.user.id, email: data.user.email || '' }
+      : null;
+    return { ok: true, user: profile };
+  } catch (err) {
+    return {
+      ok: false,
+      error: formatSupabaseAuthError(err, 'Could not update password.').message,
     };
   }
 }
@@ -179,8 +648,31 @@ export async function signOutFromSupabase(config: SupabaseConfig): Promise<void>
   try {
     await client.auth.signOut();
   } catch {
-    // Ignore sign-out errors
+    try {
+      await client.auth.signOut({ scope: 'local' });
+    } catch {
+      // Ignore sign-out errors
+    }
   }
+}
+
+/**
+ * Waits briefly for the Supabase Auth session JWT to finish propagating into the client
+ * immediately after signUp / signIn before running RLS-protected database queries.
+ */
+async function waitForActiveSession(client: SupabaseClient, expectedUserId: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      const { data } = await client.auth.getSession();
+      if (data.session?.access_token && data.session.user?.id === expectedUserId) {
+        return true;
+      }
+    } catch {
+      // Retry shortly
+    }
+    await new Promise((r) => setTimeout(r, 180));
+  }
+  return false;
 }
 
 // ============================================================
@@ -199,7 +691,9 @@ export interface CloudPullPayload {
   toolSettings?: ToolSettings;
   securitySettings?: SecuritySettings;
   onboardingCompleted: boolean;
+  hasRemoteSettings: boolean;
   usageStats?: UsageStats;
+  partialErrors?: string[];
 }
 
 export async function pullAllFromSupabase(
@@ -210,6 +704,12 @@ export async function pullAllFromSupabase(
   if (!client || !userId) return { ok: false, error: 'Not authenticated.' };
 
   try {
+    // Eliminate post-signup / post-signin race where RLS queries run before JWT is attached
+    const sessionReady = await waitForActiveSession(client, userId);
+    if (!sessionReady) {
+      await client.auth.refreshSession().catch(() => {});
+    }
+
     const [
       epRes,
       folderRes,
@@ -257,18 +757,25 @@ export async function pullAllFromSupabase(
       client.from('usage_stats').select('*').eq('user_id', userId).maybeSingle(),
     ]);
 
-    const coreErr =
-      epRes.error ||
-      folderRes.error ||
-      chatRes.error ||
-      msgRes.error ||
-      memRes.error ||
-      personaRes.error ||
-      cmdRes.error ||
-      settingsRes.error;
-    if (coreErr) {
-      return { ok: false, error: coreErr.message };
+    // Collect per-table errors without crashing brand-new user initialization when one table has an issue
+    const tableResults = [
+      { name: 'endpoints', err: epRes.error },
+      { name: 'folders', err: folderRes.error },
+      { name: 'chats', err: chatRes.error },
+      { name: 'messages', err: msgRes.error },
+      { name: 'memories', err: memRes.error },
+      { name: 'personas', err: personaRes.error },
+      { name: 'slash_commands', err: cmdRes.error },
+      { name: 'user_settings', err: settingsRes.error },
+    ];
+    const failedTables = tableResults.filter((t) => Boolean(t.err));
+
+    // Only fail the entire pull if EVERY core table errored (e.g., JWT rejected or network down)
+    if (failedTables.length === tableResults.length) {
+      const firstErr = failedTables[0].err;
+      return { ok: false, error: firstErr?.message || 'Failed to sync workspace from Supabase.' };
     }
+    const partialErrors = failedTables.map((t) => `${t.name}: ${t.err?.message || 'error'}`);
 
     const VALID_IMAGE_SIZES = new Set<string>(['1024x1024', '768x1344', '1344x768', '512x512']);
     const endpoints: CustomEndpoint[] | undefined =
@@ -410,7 +917,8 @@ export async function pullAllFromSupabase(
           }))
         : undefined;
 
-    const sRow = settingsRes.data;
+    const sRow = !settingsRes.error ? settingsRes.data : null;
+    const hasRemoteSettings = Boolean(sRow);
     const agentSettings = sRow?.agent_settings
       ? { ...DEFAULT_AGENT_SETTINGS, ...sRow.agent_settings }
       : undefined;
@@ -463,7 +971,9 @@ export async function pullAllFromSupabase(
         toolSettings,
         securitySettings,
         onboardingCompleted,
+        hasRemoteSettings,
         usageStats,
+        partialErrors: partialErrors.length > 0 ? partialErrors : undefined,
       },
     };
   } catch (err) {
@@ -868,19 +1378,22 @@ export async function pushUserSettingsToSupabase(
 ): Promise<void> {
   const client = getSupabaseClient(config);
   if (!client || !userId) return;
-  await client.from('user_settings').upsert(
-    {
-      id: userId,
-      user_id: userId,
-      agent_settings: settings.agentSettings,
-      appearance: settings.appearance,
-      tool_settings: settings.toolSettings,
-      security_settings: settings.securitySettings,
-      onboarding_completed: Boolean(settings.onboardingCompleted),
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'user_id' }
-  );
+  const basePayload = {
+    user_id: userId,
+    agent_settings: settings.agentSettings,
+    appearance: settings.appearance,
+    tool_settings: settings.toolSettings,
+    security_settings: settings.securitySettings,
+    onboarding_completed: Boolean(settings.onboardingCompleted),
+    updated_at: new Date().toISOString(),
+  };
+  const { error } = await client
+    .from('user_settings')
+    .upsert({ id: userId, ...basePayload }, { onConflict: 'user_id' });
+  if (error && (error.code === '42703' || error.message.toLowerCase().includes("'id'"))) {
+    // Fallback if user_settings uses user_id as sole primary key without an id column
+    await client.from('user_settings').upsert(basePayload, { onConflict: 'user_id' });
+  }
 }
 
 export async function pushUsageStatsToSupabase(

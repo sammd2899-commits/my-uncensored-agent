@@ -33,6 +33,7 @@ export const STORAGE_KEYS = {
   USAGE_STATS: 'lumina_usage_stats_v1',
   ONBOARDING_COMPLETED: 'lumina_onboarding_v1',
   LICENSE: 'lumina_lifetime_license_inr_v1',
+  LAST_AUTH_USER_ID: 'lumina_last_auth_user_id_v1',
 } as const;
 
 const LEGACY_AGENT_SYSTEM_PROMPTS = new Set([
@@ -567,6 +568,37 @@ export function saveOnboardingCompleted(completed: boolean): void {
   }
 }
 
+export function loadLastAuthUserId(): string | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(STORAGE_KEYS.LAST_AUTH_USER_ID);
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLastAuthUserId(userId: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const cleaned = userId.trim();
+    if (cleaned) {
+      window.localStorage.setItem(STORAGE_KEYS.LAST_AUTH_USER_ID, cleaned);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearLastAuthUserId(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(STORAGE_KEYS.LAST_AUTH_USER_ID);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function clearLocalUserData(): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
@@ -585,6 +617,7 @@ export function clearLocalUserData(): void {
       STORAGE_KEYS.USAGE_STATS,
       STORAGE_KEYS.ONBOARDING_COMPLETED,
       STORAGE_KEYS.LICENSE,
+      STORAGE_KEYS.LAST_AUTH_USER_ID,
       'lumina_billing_inr_v1',
     ];
     for (const key of keysToClear) {

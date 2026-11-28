@@ -48,6 +48,7 @@ import {
   loadChats,
   loadEndpoints,
   loadFolders,
+  loadLastAuthUserId,
   loadLicenseState,
   loadMemories,
   loadOnboardingCompleted,
@@ -66,6 +67,7 @@ import {
   saveChats,
   saveEndpoints,
   saveFolders,
+  saveLastAuthUserId,
   saveLicenseState,
   saveMemories,
   saveOnboardingCompleted,
@@ -107,7 +109,6 @@ import {
   deletePersonaFromSupabase,
   deleteSlashCommandFromSupabase,
   fetchPersonaPromptFromSupabase,
-  getCurrentAuthUser,
   isSupabaseConfigured,
   pullAllFromSupabase,
   pushChatToSupabase,
@@ -118,6 +119,7 @@ import {
   pushSlashCommandsToSupabase,
   pushUsageStatsToSupabase,
   pushUserSettingsToSupabase,
+  resolveInitialAuthSession,
   signOutFromSupabase,
   subscribeToAuthChanges,
   updateChatSharingInSupabase,
@@ -182,6 +184,10 @@ export default function App() {
   // Supabase Auth session state
   const [authUser, setAuthUser] = useState<AuthUserProfile | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(() => supabaseEnabled && !sharedChatId);
+  const [hydratedUserId, setHydratedUserId] = useState<string | null>(null);
+  const [initialAuthError, setInitialAuthError] = useState<string | null>(null);
+  const [initialAuthNotice, setInitialAuthNotice] = useState<string | null>(null);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
 
   // Selected Endpoint & Model for new chats / current session
   const defaultEp = useMemo(
@@ -235,8 +241,9 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Persist to localStorage (only when not on public share route and either local mode or signed in)
-  const canPersistLocally = !sharedChatId && (!supabaseEnabled || Boolean(authUser));
+  // Persist to localStorage ONLY when local mode OR after the signed-in user's cloud state has hydrated
+  const canPersistLocally =
+    !sharedChatId && (!supabaseEnabled || Boolean(authUser?.id && hydratedUserId === authUser.id));
   useEffect(() => {
     if (canPersistLocally) saveEndpoints(endpoints);
   }, [canPersistLocally, endpoints]);
@@ -328,7 +335,7 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Initialize Supabase Auth session + subscribe to changes
+  // Initialize Supabase Auth session + handle URL callbacks / PKCE / password recovery + subscribe to changes
   useEffect(() => {
     if (!supabaseEnabled || sharedChatId) {
       setAuthLoading(false);
@@ -337,14 +344,27 @@ export default function App() {
     let mounted = true;
     setAuthLoading(true);
     void (async () => {
-      const user = await getCurrentAuthUser(supabaseConfig);
+      const resolved = await resolveInitialAuthSession(supabaseConfig);
       if (!mounted) return;
-      setAuthUser(user);
+      if (resolved.authError) setInitialAuthError(resolved.authError);
+      if (resolved.authNotice) setInitialAuthNotice(resolved.authNotice);
+      if (resolved.isPasswordRecovery) setIsPasswordRecovery(true);
+      setAuthUser(resolved.user);
       setAuthLoading(false);
     })();
-    const unsubscribe = subscribeToAuthChanges(supabaseConfig, (user) => {
+    const unsubscribe = subscribeToAuthChanges(supabaseConfig, (user, event) => {
       if (!mounted) return;
-      setAuthUser(user);
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecovery(true);
+      } else if (event === 'SIGNED_OUT') {
+        hydratedUserIdRef.current = null;
+        machiavelliLoadedRef.current = false;
+        setHydratedUserId(null);
+        setIsPasswordRecovery(false);
+      }
+      setAuthUser((prev) =>
+        prev?.id === user?.id && prev?.email === user?.email ? prev : user
+      );
       setAuthLoading(false);
     });
     return () => {
@@ -355,17 +375,66 @@ export default function App() {
 
   // Strict per-user pull from Supabase whenever an authenticated user signs in
   useEffect(() => {
-    if (!supabaseEnabled || !authUser?.id || sharedChatId) return;
+    if (!supabaseEnabled || !authUser?.id || sharedChatId || isPasswordRecovery) return;
     if (hydratedUserIdRef.current === authUser.id) return;
 
     let cancelled = false;
     machiavelliLoadedRef.current = false;
 
+    // Prevent stale localStorage or PIN lock from a previous account leaking into a new account
+    const prevUserId = loadLastAuthUserId();
+    const isDifferentUser = Boolean(prevUserId && prevUserId !== authUser.id);
+    if (isDifferentUser) {
+      clearLocalUserData();
+      setChats([]);
+      setActiveChatId(null);
+      setMemories([]);
+      setEndpoints(createDefaultEndpoints());
+      setFolders(BUILTIN_FOLDERS);
+      setPersonas(BUILTIN_PERSONAS);
+      setSlashCommands(BUILTIN_SLASH_COMMANDS);
+      setAgentSettings(DEFAULT_AGENT_SETTINGS);
+      setToolSettings(DEFAULT_TOOL_SETTINGS);
+      setSecuritySettings(DEFAULT_SECURITY_SETTINGS);
+      setUsageStats({ ...EMPTY_USAGE_STATS });
+      setLicense({ ...DEFAULT_LICENSE_STATE });
+      setOnboardingCompleted(false);
+      setIsLocked(false);
+    }
+    saveLastAuthUserId(authUser.id);
+
     void (async () => {
-      const res = await pullAllFromSupabase(supabaseConfig, authUser.id);
+      let res = await pullAllFromSupabase(supabaseConfig, authUser.id);
+      // Retry once after brief delay if JWT/session just finished settling after sign-up
+      if (!res.ok && !cancelled) {
+        await new Promise((r) => setTimeout(r, 1400));
+        if (cancelled) return;
+        res = await pullAllFromSupabase(supabaseConfig, authUser.id);
+      }
       if (cancelled) return;
-      hydratedUserIdRef.current = authUser.id;
-      if (!res.ok) return;
+
+      if (!res.ok) {
+        // Initialize safe defaults so a brand-new user can still use Lumina cleanly
+        const fallbackEndpoints = ensurePrimaryQwenEndpoint([], false);
+        setEndpoints(fallbackEndpoints);
+        setSelectedEndpointId(fallbackEndpoints[0]?.id ?? '');
+        setSelectedModelId(fallbackEndpoints[0]?.defaultModel ?? '');
+        setFolders(BUILTIN_FOLDERS);
+        setChats([]);
+        setActiveChatId(null);
+        setMemories([]);
+        setPersonas(mergeWithBuiltinPersonas(BUILTIN_PERSONAS, { preservePrivatePrompt: true }));
+        setSlashCommands(BUILTIN_SLASH_COMMANDS);
+        setAgentSettings(DEFAULT_AGENT_SETTINGS);
+        setToolSettings(DEFAULT_TOOL_SETTINGS);
+        setSecuritySettings(DEFAULT_SECURITY_SETTINGS);
+        setIsLocked(false);
+        setUsageStats({ ...EMPTY_USAGE_STATS });
+        hydratedUserIdRef.current = authUser.id;
+        setHydratedUserId(authUser.id);
+        addToast('error', `Cloud sync warning: ${res.error}`);
+        return;
+      }
 
       const d = res.data;
       const primaryDeleted = Boolean(d.agentSettings?.primaryQwenDeleted);
@@ -399,19 +468,43 @@ export default function App() {
       machiavelliLoadedRef.current = true;
       setSlashCommands(d.slashCommands && d.slashCommands.length > 0 ? d.slashCommands : BUILTIN_SLASH_COMMANDS);
 
-      if (d.agentSettings) {
-        setAgentSettings({
-          ...d.agentSettings,
-          systemPrompt: resolveAgentSystemPrompt(d.agentSettings.systemPrompt),
-        });
-      } else {
-        setAgentSettings(DEFAULT_AGENT_SETTINGS);
-      }
+      const resolvedAgentSettings = d.agentSettings
+        ? {
+            ...d.agentSettings,
+            systemPrompt: resolveAgentSystemPrompt(d.agentSettings.systemPrompt),
+          }
+        : DEFAULT_AGENT_SETTINGS;
+      const resolvedAppearance = d.appearance ?? appearance;
+      const resolvedToolSettings = d.toolSettings ?? DEFAULT_TOOL_SETTINGS;
+      const resolvedSecuritySettings = d.securitySettings ?? DEFAULT_SECURITY_SETTINGS;
+
+      setAgentSettings(resolvedAgentSettings);
       if (d.appearance) setAppearance(d.appearance);
-      setToolSettings(d.toolSettings ?? DEFAULT_TOOL_SETTINGS);
-      setSecuritySettings(d.securitySettings ?? DEFAULT_SECURITY_SETTINGS);
+      setToolSettings(resolvedToolSettings);
+      setSecuritySettings(resolvedSecuritySettings);
+      setIsLocked(
+        Boolean(
+          resolvedSecuritySettings.pinEnabled &&
+            resolvedSecuritySettings.pinHash &&
+            resolvedSecuritySettings.pinSalt
+        )
+      );
       setUsageStats(d.usageStats ?? { ...EMPTY_USAGE_STATS });
       setOnboardingCompleted(d.onboardingCompleted);
+
+      hydratedUserIdRef.current = authUser.id;
+      setHydratedUserId(authUser.id);
+
+      // Brand-new account: safely initialize default user_settings row in Supabase
+      if (!d.hasRemoteSettings) {
+        void pushUserSettingsToSupabase(supabaseConfig, authUser.id, {
+          agentSettings: resolvedAgentSettings,
+          appearance: resolvedAppearance,
+          toolSettings: resolvedToolSettings,
+          securitySettings: resolvedSecuritySettings,
+          onboardingCompleted: d.onboardingCompleted,
+        }).catch(() => {});
+      }
 
       const skipAutoWizard =
         typeof window !== 'undefined' &&
@@ -426,11 +519,11 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [supabaseEnabled, supabaseConfig, authUser?.id, sharedChatId]);
+  }, [supabaseEnabled, supabaseConfig, authUser?.id, sharedChatId, isPasswordRecovery, addToast]);
 
   // Background user settings sync to Supabase when changed (after initial hydration)
   useEffect(() => {
-    if (!supabaseEnabled || !authUser?.id || hydratedUserIdRef.current !== authUser.id) return;
+    if (!supabaseEnabled || !authUser?.id || hydratedUserId !== authUser.id) return;
     const timer = window.setTimeout(() => {
       void pushUserSettingsToSupabase(supabaseConfig, authUser.id, {
         agentSettings,
@@ -445,6 +538,7 @@ export default function App() {
     supabaseEnabled,
     supabaseConfig,
     authUser?.id,
+    hydratedUserId,
     agentSettings,
     appearance,
     toolSettings,
@@ -2208,6 +2302,10 @@ export default function App() {
     clearLocalUserData();
     hydratedUserIdRef.current = null;
     machiavelliLoadedRef.current = false;
+    setHydratedUserId(null);
+    setInitialAuthError(null);
+    setInitialAuthNotice(null);
+    setIsPasswordRecovery(false);
     setAuthUser(null);
     setChats([]);
     setActiveChatId(null);
@@ -2344,12 +2442,49 @@ export default function App() {
     );
   }
 
+  if (supabaseEnabled && isPasswordRecovery) {
+    return (
+      <AuthScreen
+        supabaseConfig={supabaseConfig}
+        initialMode="recovery"
+        initialError={initialAuthError}
+        initialNotice={initialAuthNotice}
+        onAuthenticated={(user) => {
+          setIsPasswordRecovery(false);
+          setInitialAuthError(null);
+          setInitialAuthNotice(null);
+          setAuthUser(user);
+          setAuthLoading(false);
+        }}
+        onPasswordRecovered={(user) => {
+          setIsPasswordRecovery(false);
+          setInitialAuthError(null);
+          setInitialAuthNotice(null);
+          if (user) {
+            setAuthUser(user);
+            addToast('success', 'Password updated successfully.');
+          } else {
+            setInitialAuthNotice('Password updated! Please sign in with your new password.');
+            setAuthUser(null);
+          }
+          setAuthLoading(false);
+        }}
+      />
+    );
+  }
+
   if (supabaseEnabled && !authUser) {
     return (
       <AuthScreen
         supabaseConfig={supabaseConfig}
+        initialError={initialAuthError}
+        initialNotice={initialAuthNotice}
         onAuthenticated={(user) => {
-          setAuthUser(user);
+          setInitialAuthError(null);
+          setInitialAuthNotice(null);
+          setAuthUser((prev) =>
+            prev?.id === user.id && prev?.email === user.email ? prev : user
+          );
           setAuthLoading(false);
         }}
       />

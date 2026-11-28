@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertCircle,
@@ -9,44 +9,128 @@ import {
   Loader2,
   Lock,
   Mail,
+  RefreshCw,
 } from 'lucide-react';
 import type { AuthUserProfile, SupabaseConfig } from '../types';
 import {
+  resendConfirmationEmail,
   sendPasswordResetEmail,
   signInWithEmailPassword,
   signUpWithEmailPassword,
+  updateUserPassword,
+  type StructuredAuthErrorCode,
 } from '../services/supabaseClient';
 import { SparkleIcon } from './SparkleIcon';
 
-type AuthMode = 'signin' | 'signup' | 'forgot';
+export type AuthMode = 'signin' | 'signup' | 'forgot' | 'recovery';
 
 interface AuthScreenProps {
   supabaseConfig: SupabaseConfig;
+  initialMode?: AuthMode;
+  initialError?: string | null;
+  initialNotice?: string | null;
   onAuthenticated: (user: AuthUserProfile) => void;
+  onPasswordRecovered?: (user: AuthUserProfile | null) => void;
 }
 
-export function AuthScreen({ supabaseConfig, onAuthenticated }: AuthScreenProps) {
-  const [mode, setMode] = useState<AuthMode>('signin');
+export function AuthScreen({
+  supabaseConfig,
+  initialMode = 'signin',
+  initialError = null,
+  initialNotice = null,
+  onAuthenticated,
+  onPasswordRecovered,
+}: AuthScreenProps) {
+  const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [resendingEmail, setResendingEmail] = useState(false);
+  const [error, setError] = useState<string | null>(initialError);
+  const [errorCode, setErrorCode] = useState<StructuredAuthErrorCode | null>(null);
+  const [notice, setNotice] = useState<string | null>(initialNotice);
+  const [pendingConfirmEmail, setPendingConfirmEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
+
+  useEffect(() => {
+    if (initialError) setError(initialError);
+  }, [initialError]);
+
+  useEffect(() => {
+    if (initialNotice) setNotice(initialNotice);
+  }, [initialNotice]);
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
     setError(null);
+    setErrorCode(null);
     setNotice(null);
+  };
+
+  const handleResendConfirmation = async () => {
+    const targetEmail = (pendingConfirmEmail || email).trim();
+    if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      setError('Enter your email address above before resending the confirmation link.');
+      return;
+    }
+    if (resendingEmail) return;
+    setResendingEmail(true);
+    setError(null);
+    const res = await resendConfirmationEmail(supabaseConfig, targetEmail);
+    setResendingEmail(false);
+    if (!res.ok) {
+      setError(res.error);
+      setErrorCode(res.errorCode ?? null);
+      return;
+    }
+    setErrorCode(null);
+    setNotice(
+      `Confirmation email resent to ${targetEmail}. Check your inbox and spam folder, then click the link to verify your account.`
+    );
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
+    setErrorCode(null);
     setNotice(null);
 
-    const trimmedEmail = email.trim();
+    if (mode === 'recovery') {
+      if (password.length < 6) {
+        setError('New password must be at least 6 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+      setLoading(true);
+      const res = await updateUserPassword(supabaseConfig, password);
+      setLoading(false);
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setPassword('');
+      setConfirmPassword('');
+      if (onPasswordRecovered) {
+        onPasswordRecovered(res.user);
+      } else if (res.user) {
+        onAuthenticated(res.user);
+      } else {
+        setNotice('Password updated! You can now sign in with your new password.');
+        setMode('signin');
+      }
+      return;
+    }
+
+    const trimmedEmail = email.trim().toLowerCase();
     if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setError('Enter a valid email address.');
       return;
@@ -60,7 +144,9 @@ export function AuthScreen({ supabaseConfig, onAuthenticated }: AuthScreenProps)
         setError(res.error);
         return;
       }
-      setNotice('Password reset link sent. Check your inbox and spam folder.');
+      setNotice(
+        `Password reset link sent to ${trimmedEmail}. Check your inbox and spam folder.`
+      );
       return;
     }
 
@@ -80,8 +166,13 @@ export function AuthScreen({ supabaseConfig, onAuthenticated }: AuthScreenProps)
       setLoading(false);
       if (!res.ok) {
         setError(res.error);
+        setErrorCode(res.errorCode ?? null);
+        if (res.errorCode === 'email_not_confirmed') {
+          setPendingConfirmEmail(trimmedEmail);
+        }
         return;
       }
+      setPendingConfirmEmail(null);
       onAuthenticated(res.user);
       return;
     }
@@ -90,17 +181,27 @@ export function AuthScreen({ supabaseConfig, onAuthenticated }: AuthScreenProps)
     setLoading(false);
     if (!res.ok) {
       setError(res.error);
+      setErrorCode(res.errorCode ?? null);
       return;
     }
     if (res.user) {
+      setPendingConfirmEmail(null);
       onAuthenticated(res.user);
       return;
     }
-    setNotice('Account created! Check your email to confirm your address, then sign in.');
+    setPendingConfirmEmail(trimmedEmail);
+    setNotice(
+      `Account created for ${trimmedEmail}! Check your inbox (and spam folder) to confirm your email, then sign in.`
+    );
     setMode('signin');
     setPassword('');
     setConfirmPassword('');
   };
+
+  const showResendButton =
+    mode !== 'forgot' &&
+    mode !== 'recovery' &&
+    (errorCode === 'email_not_confirmed' || Boolean(pendingConfirmEmail));
 
   return (
     <div className="min-h-dvh w-full bg-[#131314] text-[#E3E3E3] flex flex-col items-center justify-center px-4 py-8">
@@ -120,20 +221,24 @@ export function AuthScreen({ supabaseConfig, onAuthenticated }: AuthScreenProps)
               ? 'Sign in to Lumina'
               : mode === 'signup'
                 ? 'Create your Lumina account'
-                : 'Reset your password'}
+                : mode === 'recovery'
+                  ? 'Set a new password'
+                  : 'Reset your password'}
           </h1>
           <p className="text-xs sm:text-sm text-[#9AA0A6]">
             {mode === 'signin'
               ? 'Your private workspace for custom endpoints, personas, and chats.'
               : mode === 'signup'
                 ? 'Private, isolated cloud sync for your endpoints and conversations.'
-                : 'Enter your email and we will send you a password reset link.'}
+                : mode === 'recovery'
+                  ? 'Choose a strong new password to complete your account recovery.'
+                  : 'Enter your email and we will send you a password reset link.'}
           </p>
         </div>
 
         {/* Auth Card */}
         <div className="rounded-3xl bg-[#1E1F20] border border-[#333537] p-6 space-y-5 shadow-2xl">
-          {mode !== 'forgot' && (
+          {mode !== 'forgot' && mode !== 'recovery' && (
             <div
               role="tablist"
               aria-label="Authentication mode"
@@ -180,33 +285,38 @@ export function AuthScreen({ supabaseConfig, onAuthenticated }: AuthScreenProps)
           )}
 
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="auth-email" className="block text-xs font-medium text-[#9AA0A6]">
-                Email
-              </label>
-              <div className="relative">
-                <Mail
-                  aria-hidden="true"
-                  className="w-4 h-4 text-[#9AA0A6] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                />
-                <input
-                  id="auth-email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="w-full h-11 pl-10 pr-3.5 rounded-xl bg-[#131314] border border-[#333537] text-sm text-[#E3E3E3] placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
-                />
+            {mode !== 'recovery' && (
+              <div className="space-y-1.5">
+                <label htmlFor="auth-email" className="block text-xs font-medium text-[#9AA0A6]">
+                  Email
+                </label>
+                <div className="relative">
+                  <Mail
+                    aria-hidden="true"
+                    className="w-4 h-4 text-[#9AA0A6] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  />
+                  <input
+                    id="auth-email"
+                    type="email"
+                    autoComplete="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full h-11 pl-10 pr-3.5 rounded-xl bg-[#131314] border border-[#333537] text-sm text-[#E3E3E3] placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             {mode !== 'forgot' && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label htmlFor="auth-password" className="block text-xs font-medium text-[#9AA0A6]">
-                    Password
+                    {mode === 'recovery' ? 'New Password' : 'Password'}
                   </label>
                   {mode === 'signin' && (
                     <button
@@ -245,7 +355,7 @@ export function AuthScreen({ supabaseConfig, onAuthenticated }: AuthScreenProps)
               </div>
             )}
 
-            {mode === 'signup' && (
+            {(mode === 'signup' || mode === 'recovery') && (
               <div className="space-y-1.5">
                 <label
                   htmlFor="auth-confirm-password"
@@ -275,10 +385,21 @@ export function AuthScreen({ supabaseConfig, onAuthenticated }: AuthScreenProps)
             {error && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-rose-500/12 border border-rose-500/30 text-xs text-rose-300"
+                className="flex flex-col gap-2 px-3.5 py-2.5 rounded-xl bg-rose-500/12 border border-rose-500/30 text-xs text-rose-300"
               >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">{error}</span>
+                </div>
+                {mode === 'signup' && errorCode === 'user_already_exists' && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode('signin')}
+                    className="self-start ml-6 text-xs font-medium text-[#8AB4F8] hover:underline cursor-pointer"
+                  >
+                    Switch to Sign In →
+                  </button>
+                )}
               </div>
             )}
 
@@ -288,8 +409,24 @@ export function AuthScreen({ supabaseConfig, onAuthenticated }: AuthScreenProps)
                 className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-xs text-emerald-300"
               >
                 <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{notice}</span>
+                <span className="leading-relaxed">{notice}</span>
               </div>
+            )}
+
+            {showResendButton && (
+              <button
+                type="button"
+                onClick={() => void handleResendConfirmation()}
+                disabled={resendingEmail}
+                className="w-full h-10 rounded-xl bg-[#131314] hover:bg-[#282A2C] border border-[#333537] disabled:opacity-60 text-xs font-medium text-[#8AB4F8] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                {resendingEmail ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                <span>{resendingEmail ? 'Resending confirmation email...' : 'Resend confirmation email'}</span>
+              </button>
             )}
 
             <button
@@ -303,7 +440,9 @@ export function AuthScreen({ supabaseConfig, onAuthenticated }: AuthScreenProps)
                   ? 'Sign In'
                   : mode === 'signup'
                     ? 'Create Account'
-                    : 'Send Reset Link'}
+                    : mode === 'recovery'
+                      ? 'Update Password'
+                      : 'Send Reset Link'}
               </span>
             </button>
           </form>

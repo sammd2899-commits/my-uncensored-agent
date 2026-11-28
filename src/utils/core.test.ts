@@ -769,6 +769,51 @@ test('One-Time Lifetime License INR service calculates GST, detects RuPay/Visa/M
   assert.ok(html.includes('Lifetime Active'));
 });
 
+test('formatSupabaseAuthError preserves exact auth codes and returns actionable guidance', async () => {
+  const { formatSupabaseAuthError } = await import('../services/supabaseClient');
+
+  const unconfirmed = formatSupabaseAuthError({
+    message: 'Email not confirmed',
+    code: 'email_not_confirmed',
+  });
+  assert.equal(unconfirmed.code, 'email_not_confirmed');
+  assert.ok(unconfirmed.message.includes('Email not confirmed'));
+  assert.ok(unconfirmed.message.includes('Resend confirmation email'));
+
+  const duplicate = formatSupabaseAuthError({
+    message: 'User already registered',
+    code: 'user_already_exists',
+  });
+  assert.equal(duplicate.code, 'user_already_exists');
+  assert.ok(duplicate.message.includes('already exists'));
+
+  const badCreds = formatSupabaseAuthError({
+    message: 'Invalid login credentials',
+    code: 'invalid_credentials',
+  });
+  assert.equal(badCreds.code, 'invalid_credentials');
+  assert.ok(badCreds.message.includes('Invalid login credentials'));
+
+  const rateLimited = formatSupabaseAuthError({
+    message: 'Email rate limit exceeded',
+    status: 429,
+    code: 'over_email_send_rate_limit',
+  });
+  assert.equal(rateLimited.code, 'rate_limited');
+  assert.ok(rateLimited.message.includes('60 seconds'));
+
+  const expired = formatSupabaseAuthError({
+    message: 'Email link is invalid or has expired',
+    code: 'otp_expired',
+  });
+  assert.equal(expired.code, 'otp_expired');
+  assert.ok(expired.message.includes('expired'));
+
+  const network = formatSupabaseAuthError(new TypeError('Failed to fetch'));
+  assert.equal(network.code, 'network_error');
+  assert.ok(network.message.includes('VITE_SUPABASE_URL'));
+});
+
 
 
 
