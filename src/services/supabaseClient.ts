@@ -9,6 +9,8 @@ import type {
   CustomEndpoint,
   FeedbackCategory,
   ImageSizeOption,
+  LicenseReceiptRecord,
+  LicenseState,
   MarketplaceCategory,
   MarketplacePersona,
   MemoryItem,
@@ -24,6 +26,7 @@ import { formatGeneratedImageMarker, parseGeneratedImageMarker } from '../utils/
 import {
   DEFAULT_AGENT_SETTINGS,
   DEFAULT_APPEARANCE,
+  DEFAULT_LICENSE_STATE,
   DEFAULT_SECURITY_SETTINGS,
   DEFAULT_TOOL_SETTINGS,
   MACHIAVELLI_PERSONA_ID,
@@ -679,6 +682,100 @@ async function waitForActiveSession(client: SupabaseClient, expectedUserId: stri
 // Multi-User Cloud Pull & Push (RLS + user_id scoped)
 // ============================================================
 
+export function normalizeCloudLicense(
+  raw: unknown,
+  fallbackBackendUrl = DEFAULT_LICENSE_STATE.backendUrl
+): LicenseState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Partial<LicenseState> & {
+    receipt?: LicenseReceiptRecord | null;
+  };
+  const hasExplicitUnlockedFlag = typeof obj.unlocked === 'boolean';
+  const rawLicenseId = typeof obj.licenseId === 'string' ? obj.licenseId.trim() : '';
+  const unlocked = Boolean(obj.unlocked && rawLicenseId);
+  const updatedAt =
+    typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt)
+      ? obj.updatedAt
+      : typeof obj.unlockedAt === 'number' && Number.isFinite(obj.unlockedAt)
+        ? obj.unlockedAt
+        : undefined;
+
+  if (!unlocked && !hasExplicitUnlockedFlag) {
+    return null;
+  }
+
+  const rawReceipt =
+    obj.activeReceipt && typeof obj.activeReceipt === 'object'
+      ? obj.activeReceipt
+      : obj.receipt && typeof obj.receipt === 'object'
+        ? obj.receipt
+        : null;
+  const attempts = Array.isArray(obj.attempts)
+    ? obj.attempts.filter((a) => Boolean(a && typeof a === 'object'))
+    : rawReceipt && unlocked
+      ? [rawReceipt]
+      : [];
+  const unlockedAt =
+    unlocked && typeof obj.unlockedAt === 'number' && Number.isFinite(obj.unlockedAt)
+      ? obj.unlockedAt
+      : unlocked && rawReceipt && typeof rawReceipt.createdAt === 'number'
+        ? rawReceipt.createdAt
+        : null;
+
+  return {
+    unlocked,
+    licenseId: unlocked ? rawLicenseId : null,
+    unlockedAt,
+    activeReceipt: unlocked ? rawReceipt : null,
+    attempts,
+    paymentMode: obj.paymentMode === 'demo' ? 'demo' : 'live',
+    backendUrl:
+      typeof obj.backendUrl === 'string' && obj.backendUrl.trim()
+        ? obj.backendUrl.trim()
+        : fallbackBackendUrl,
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
+  };
+}
+
+export function mergeCloudLicenses(
+  primary: LicenseState | null,
+  secondary: LicenseState | null
+): LicenseState | null {
+  if (!primary && !secondary) return null;
+  if (!primary) return secondary;
+  if (!secondary) return primary;
+
+  const primaryTs = primary.updatedAt ?? primary.unlockedAt ?? 0;
+  const secondaryTs = secondary.updatedAt ?? secondary.unlockedAt ?? 0;
+
+  let winner = primary;
+  let loser = secondary;
+  if (secondaryTs > primaryTs) {
+    winner = secondary;
+    loser = primary;
+  } else if (secondaryTs === primaryTs && !primary.unlocked && secondary.unlocked) {
+    winner = secondary;
+    loser = primary;
+  }
+
+  const mergedAttempts = winner.attempts.length > 0 ? winner.attempts : loser.attempts;
+  return {
+    ...winner,
+    attempts: mergedAttempts,
+  };
+}
+
+function compactLicenseForMetadata(license: LicenseState) {
+  const updatedAt = license.updatedAt ?? license.unlockedAt ?? Date.now();
+  return {
+    unlocked: Boolean(license.unlocked && license.licenseId),
+    licenseId: license.unlocked ? license.licenseId : null,
+    unlockedAt: license.unlocked ? license.unlockedAt : null,
+    activeReceipt: license.unlocked ? license.activeReceipt : null,
+    updatedAt,
+  };
+}
+
 export interface CloudPullPayload {
   endpoints?: CustomEndpoint[];
   folders?: ChatFolder[];
@@ -690,6 +787,7 @@ export interface CloudPullPayload {
   appearance?: AppearanceSettings;
   toolSettings?: ToolSettings;
   securitySettings?: SecuritySettings;
+  license?: LicenseState;
   onboardingCompleted: boolean;
   hasRemoteSettings: boolean;
   usageStats?: UsageStats;
@@ -721,6 +819,7 @@ export async function pullAllFromSupabase(
       cmdRes,
       settingsRes,
       usageRes,
+      authUserRes,
     ] = await Promise.all([
       client.from('endpoints').select('*').eq('user_id', userId).limit(50),
       client
@@ -755,6 +854,7 @@ export async function pullAllFromSupabase(
       client.from('slash_commands').select('*').eq('user_id', userId).limit(50),
       client.from('user_settings').select('*').eq('user_id', userId).maybeSingle(),
       client.from('usage_stats').select('*').eq('user_id', userId).maybeSingle(),
+      client.auth.getUser().catch(() => ({ data: { user: null }, error: null })),
     ]);
 
     // Collect per-table errors without crashing brand-new user initialization when one table has an issue
@@ -938,6 +1038,11 @@ export async function pullAllFromSupabase(
     const securitySettings = sRow?.security_settings
       ? { ...DEFAULT_SECURITY_SETTINGS, ...sRow.security_settings }
       : undefined;
+    const settingsLicense = normalizeCloudLicense(sRow?.license);
+    const metadataLicense = normalizeCloudLicense(
+      authUserRes?.data?.user?.user_metadata?.lumina_license
+    );
+    const license = mergeCloudLicenses(settingsLicense, metadataLicense) ?? undefined;
     const onboardingCompleted = Boolean(sRow?.onboarding_completed);
 
     const uRow = !usageRes.error ? usageRes.data : null;
@@ -970,6 +1075,7 @@ export async function pullAllFromSupabase(
         appearance,
         toolSettings,
         securitySettings,
+        license,
         onboardingCompleted,
         hasRemoteSettings,
         usageStats,
@@ -1365,6 +1471,72 @@ export async function deleteSlashCommandFromSupabase(
   await client.from('slash_commands').delete().eq('user_id', userId).eq('id', commandId);
 }
 
+function isMissingColumnError(
+  error: { code?: string; message?: string } | null | undefined,
+  columnName: string
+): boolean {
+  if (!error) return false;
+  const msg = (error.message || '').toLowerCase();
+  const col = columnName.toLowerCase();
+  return (
+    (error.code === '42703' || error.code === 'PGRST204' || msg.includes('schema cache')) &&
+    (msg.includes(`'${col}'`) || msg.includes(`"${col}"`) || msg.includes(`.${col}`))
+  );
+}
+
+export async function pushLicenseToSupabase(
+  config: SupabaseConfig,
+  userId: string,
+  license: LicenseState
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseClient(config);
+  if (!client || !userId) return { ok: false, error: 'Not authenticated.' };
+
+  const normalizedSnapshot: LicenseState = {
+    ...license,
+    attempts: license.attempts.slice(0, 25),
+    updatedAt: license.updatedAt ?? license.unlockedAt ?? Date.now(),
+  };
+
+  // Persist compact snapshot in Supabase Auth user_metadata (works with zero DB schema changes)
+  const metaPromise = client.auth
+    .updateUser({
+      data: {
+        lumina_license: compactLicenseForMetadata(normalizedSnapshot),
+      },
+    })
+    .then(({ error }) => (error ? error.message : null))
+    .catch((err) => (err instanceof Error ? err.message : 'Metadata sync failed.'));
+
+  // Also persist full license + receipt history into user_settings.license if that column exists
+  const dbPromise = (async (): Promise<string | null> => {
+    const basePayload = {
+      user_id: userId,
+      license: normalizedSnapshot,
+      updated_at: new Date().toISOString(),
+    };
+    let { error } = await client
+      .from('user_settings')
+      .upsert({ id: userId, ...basePayload }, { onConflict: 'user_id' });
+    if (isMissingColumnError(error, 'id')) {
+      const retry = await client
+        .from('user_settings')
+        .upsert(basePayload, { onConflict: 'user_id' });
+      error = retry.error;
+    }
+    if (isMissingColumnError(error, 'license')) {
+      return null;
+    }
+    return error ? error.message : null;
+  })().catch((err) => (err instanceof Error ? err.message : 'Database sync failed.'));
+
+  const [metaErr, dbErr] = await Promise.all([metaPromise, dbPromise]);
+  if (metaErr && dbErr) {
+    return { ok: false, error: `${metaErr} (${dbErr})` };
+  }
+  return { ok: true };
+}
+
 export async function pushUserSettingsToSupabase(
   config: SupabaseConfig,
   userId: string,
@@ -1374,11 +1546,12 @@ export async function pushUserSettingsToSupabase(
     toolSettings: ToolSettings;
     securitySettings: SecuritySettings;
     onboardingCompleted: boolean;
+    license?: LicenseState;
   }
 ): Promise<void> {
   const client = getSupabaseClient(config);
   if (!client || !userId) return;
-  const basePayload = {
+  const basePayload: Record<string, unknown> = {
     user_id: userId,
     agent_settings: settings.agentSettings,
     appearance: settings.appearance,
@@ -1387,12 +1560,40 @@ export async function pushUserSettingsToSupabase(
     onboarding_completed: Boolean(settings.onboardingCompleted),
     updated_at: new Date().toISOString(),
   };
-  const { error } = await client
+  if (settings.license) {
+    basePayload.license = {
+      ...settings.license,
+      attempts: settings.license.attempts.slice(0, 25),
+      updatedAt: settings.license.updatedAt ?? settings.license.unlockedAt ?? Date.now(),
+    };
+  }
+
+  let payloadWithId: Record<string, unknown> = { id: userId, ...basePayload };
+  let { error } = await client
     .from('user_settings')
-    .upsert({ id: userId, ...basePayload }, { onConflict: 'user_id' });
-  if (error && (error.code === '42703' || error.message.toLowerCase().includes("'id'"))) {
-    // Fallback if user_settings uses user_id as sole primary key without an id column
-    await client.from('user_settings').upsert(basePayload, { onConflict: 'user_id' });
+    .upsert(payloadWithId, { onConflict: 'user_id' });
+
+  if (isMissingColumnError(error, 'license')) {
+    const { license: _omit, ...withoutLicense } = basePayload;
+    payloadWithId = { id: userId, ...withoutLicense };
+    const retryNoLic = await client
+      .from('user_settings')
+      .upsert(payloadWithId, { onConflict: 'user_id' });
+    error = retryNoLic.error;
+    if (isMissingColumnError(error, 'id')) {
+      await client.from('user_settings').upsert(withoutLicense, { onConflict: 'user_id' });
+    }
+    return;
+  }
+
+  if (isMissingColumnError(error, 'id')) {
+    const retryNoId = await client
+      .from('user_settings')
+      .upsert(basePayload, { onConflict: 'user_id' });
+    if (isMissingColumnError(retryNoId.error, 'license')) {
+      const { license: _omit, ...withoutLicense } = basePayload;
+      await client.from('user_settings').upsert(withoutLicense, { onConflict: 'user_id' });
+    }
   }
 }
 

@@ -337,5 +337,6 @@ export interface LicenseState {
   attempts: LicenseReceiptRecord[];
   paymentMode: PaymentMode;
   backendUrl: string;
+  updatedAt?: number;
 }
 

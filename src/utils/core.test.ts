@@ -814,6 +814,70 @@ test('formatSupabaseAuthError preserves exact auth codes and returns actionable 
   assert.ok(network.message.includes('VITE_SUPABASE_URL'));
 });
 
+test('normalizeCloudLicense and mergeCloudLicenses preserve unlocked lifetime license across incognito/browsers and respect newer explicit revocations', async () => {
+  const { mergeCloudLicenses, normalizeCloudLicense } = await import('../services/supabaseClient');
 
+  const metaLicense = normalizeCloudLicense({
+    unlocked: true,
+    licenseId: 'LUM-LIFE-2026-ABCD-1234',
+    unlockedAt: 1700000000000,
+    updatedAt: 1700000000000,
+    activeReceipt: {
+      id: 'rec_1',
+      licenseId: 'LUM-LIFE-2026-ABCD-1234',
+      invoiceNumber: 'LUM-LIFE-2026-0001',
+      orderId: 'FREE-LUMINA100-K8V3',
+      paymentId: 'FREE-LUMINA100-K8V3',
+      planId: 'lumina-lifetime-inr',
+      planName: 'Lumina Lifetime Access',
+      subtotalInr: 0,
+      gstInr: 0,
+      platformFeeInr: 0,
+      totalInr: 0,
+      currency: 'INR',
+      method: 'referral_100',
+      methodLabel: '100% Off Referral (LUMINA100-K8V3)',
+      referralCode: 'LUMINA100-K8V3',
+      discountPercent: 100,
+      status: 'Paid',
+      mode: 'live',
+      createdAt: 1700000000000,
+    },
+  });
 
+  assert.ok(metaLicense);
+  assert.equal(metaLicense.unlocked, true);
+  assert.equal(metaLicense.licenseId, 'LUM-LIFE-2026-ABCD-1234');
+  assert.equal(metaLicense.attempts.length, 1);
 
+  // Older locked user_settings row must NOT overwrite newer unlocked auth metadata
+  const olderLockedSettings = normalizeCloudLicense({
+    unlocked: false,
+    licenseId: null,
+    updatedAt: 1699999999000,
+    attempts: [],
+  });
+  const merged = mergeCloudLicenses(olderLockedSettings, metaLicense);
+  assert.ok(merged);
+  assert.equal(merged.unlocked, true);
+  assert.equal(merged.licenseId, 'LUM-LIFE-2026-ABCD-1234');
+
+  // Newer explicit reset/revocation overrides older unlocked record while preserving attempt history
+  const newerRevoked = normalizeCloudLicense({
+    unlocked: false,
+    licenseId: null,
+    updatedAt: 1700000500000,
+    attempts: [],
+  });
+  const mergedRevoked = mergeCloudLicenses(newerRevoked, metaLicense);
+  assert.ok(mergedRevoked);
+  assert.equal(mergedRevoked.unlocked, false);
+  assert.equal(mergedRevoked.licenseId, null);
+  assert.equal(mergedRevoked.attempts.length, 1);
+
+  // Malformed unlocked=true with missing licenseId is never treated as unlocked
+  const malformed = normalizeCloudLicense({ unlocked: true, licenseId: '' });
+  assert.equal(malformed?.unlocked, false);
+  assert.equal(malformed?.licenseId, null);
+  assert.equal(normalizeCloudLicense(null), null);
+});

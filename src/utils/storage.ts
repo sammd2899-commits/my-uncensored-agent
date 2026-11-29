@@ -658,6 +658,11 @@ export function loadLicenseState(): LicenseState {
       ? 'demo'
       : 'live';
 
+  const updatedAt =
+    typeof stored.updatedAt === 'number' && Number.isFinite(stored.updatedAt)
+      ? stored.updatedAt
+      : unlockedAt ?? undefined;
+
   return {
     unlocked,
     licenseId,
@@ -666,6 +671,7 @@ export function loadLicenseState(): LicenseState {
     attempts,
     paymentMode,
     backendUrl,
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
   };
 }
 

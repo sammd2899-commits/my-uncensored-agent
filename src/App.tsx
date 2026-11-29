@@ -114,6 +114,7 @@ import {
   pushChatToSupabase,
   pushEndpointsToSupabase,
   pushFoldersToSupabase,
+  pushLicenseToSupabase,
   pushMemoriesToSupabase,
   pushPersonasToSupabase,
   pushSlashCommandsToSupabase,
@@ -234,6 +235,8 @@ export default function App() {
   const programmaticScrollRef = useRef(false);
   const hydratedUserIdRef = useRef<string | null>(null);
   const machiavelliLoadedRef = useRef(false);
+  const licenseRef = useRef<LicenseState>(license);
+  licenseRef.current = license;
 
   useEffect(() => {
     const handlePopState = () => setCurrentPath(window.location.pathname);
@@ -284,28 +287,6 @@ export default function App() {
   useEffect(() => {
     if (canPersistLocally) saveLicenseState(license);
   }, [canPersistLocally, license]);
-
-  // One-time test revocation requested for mohdsameerabbasi9917@gmail.com
-  useEffect(() => {
-    const email = (authUser?.email || license.activeReceipt?.userEmail || '').trim().toLowerCase();
-    if (email !== 'mohdsameerabbasi9917@gmail.com') return;
-    const revokeFlagKey = 'lumina_revoke_once_20261125_v1';
-    try {
-      if (window.localStorage.getItem(revokeFlagKey) === '1') return;
-      window.localStorage.setItem(revokeFlagKey, '1');
-    } catch {
-      return;
-    }
-    if (license.unlocked || license.licenseId || license.activeReceipt) {
-      setLicense((prev) => ({
-        ...prev,
-        unlocked: false,
-        licenseId: null,
-        unlockedAt: null,
-        activeReceipt: null,
-      }));
-    }
-  }, [authUser?.email, license.unlocked, license.licenseId, license.activeReceipt]);
 
   useEffect(() => {
     if (canPersistLocally) saveOnboardingCompleted(onboardingCompleted);
@@ -397,7 +378,9 @@ export default function App() {
       setToolSettings(DEFAULT_TOOL_SETTINGS);
       setSecuritySettings(DEFAULT_SECURITY_SETTINGS);
       setUsageStats({ ...EMPTY_USAGE_STATS });
-      setLicense({ ...DEFAULT_LICENSE_STATE });
+      const resetLic = { ...DEFAULT_LICENSE_STATE };
+      licenseRef.current = resetLic;
+      setLicense(resetLic);
       setOnboardingCompleted(false);
       setIsLocked(false);
     }
@@ -492,6 +475,51 @@ export default function App() {
       setUsageStats(d.usageStats ?? { ...EMPTY_USAGE_STATS });
       setOnboardingCompleted(d.onboardingCompleted);
 
+      // Restore Lifetime License from Supabase (cross-browser / cross-device / incognito persistence)
+      const currentLicense = licenseRef.current;
+      let resolvedLicense: LicenseState = currentLicense;
+      const localBelongsToUser =
+        !currentLicense.activeReceipt?.userEmail ||
+        !authUser.email ||
+        currentLicense.activeReceipt.userEmail.toLowerCase() === authUser.email.toLowerCase();
+
+      if (d.license) {
+        const cloudTs = d.license.updatedAt ?? d.license.unlockedAt ?? 0;
+        const localTs = currentLicense.updatedAt ?? currentLicense.unlockedAt ?? 0;
+        if (d.license.unlocked) {
+          resolvedLicense = {
+            ...d.license,
+            backendUrl:
+              d.license.backendUrl || currentLicense.backendUrl || DEFAULT_LICENSE_STATE.backendUrl,
+            attempts:
+              d.license.attempts.length > 0
+                ? d.license.attempts
+                : localBelongsToUser
+                  ? currentLicense.attempts
+                  : [],
+          };
+        } else if (currentLicense.unlocked && localBelongsToUser && localTs > cloudTs) {
+          resolvedLicense = currentLicense;
+          void pushLicenseToSupabase(supabaseConfig, authUser.id, currentLicense).catch(() => {});
+        } else {
+          resolvedLicense = {
+            ...DEFAULT_LICENSE_STATE,
+            ...d.license,
+            backendUrl:
+              currentLicense.backendUrl || d.license.backendUrl || DEFAULT_LICENSE_STATE.backendUrl,
+          };
+        }
+      } else if (currentLicense.unlocked) {
+        if (localBelongsToUser) {
+          resolvedLicense = currentLicense;
+          void pushLicenseToSupabase(supabaseConfig, authUser.id, currentLicense).catch(() => {});
+        } else {
+          resolvedLicense = { ...DEFAULT_LICENSE_STATE };
+        }
+      }
+      licenseRef.current = resolvedLicense;
+      setLicense(resolvedLicense);
+
       hydratedUserIdRef.current = authUser.id;
       setHydratedUserId(authUser.id);
 
@@ -503,6 +531,7 @@ export default function App() {
           toolSettings: resolvedToolSettings,
           securitySettings: resolvedSecuritySettings,
           onboardingCompleted: d.onboardingCompleted,
+          license: resolvedLicense,
         }).catch(() => {});
       }
 
@@ -531,6 +560,7 @@ export default function App() {
         toolSettings,
         securitySettings,
         onboardingCompleted,
+        license,
       }).catch(() => {});
     }, 800);
     return () => window.clearTimeout(timer);
@@ -544,6 +574,7 @@ export default function App() {
     toolSettings,
     securitySettings,
     onboardingCompleted,
+    license,
   ]);
 
   const activeChat = useMemo(
@@ -2315,43 +2346,86 @@ export default function App() {
     setPersonas(BUILTIN_PERSONAS);
     setSlashCommands(BUILTIN_SLASH_COMMANDS);
     setUsageStats({ ...EMPTY_USAGE_STATS });
-    setLicense({ ...DEFAULT_LICENSE_STATE });
+    const resetLic = { ...DEFAULT_LICENSE_STATE };
+    licenseRef.current = resetLic;
+    setLicense(resetLic);
     setOnboardingCompleted(false);
     setIsLocked(false);
     addToast('info', 'Signed out cleanly.');
   };
 
-  const handleTogglePaymentMode = useCallback((mode: PaymentMode) => {
-    setLicense((prev) => ({ ...prev, paymentMode: mode }));
-  }, []);
+  const handleUpdateLicense = useCallback(
+    (updater: (prev: LicenseState) => LicenseState) => {
+      const prev = licenseRef.current;
+      const nextRaw = updater(prev);
+      const next: LicenseState = {
+        ...nextRaw,
+        updatedAt: Date.now(),
+      };
+      licenseRef.current = next;
+      setLicense(next);
+      if (canPersistLocally || !supabaseEnabled) {
+        saveLicenseState(next);
+      }
+      if (supabaseEnabled && authUser?.id && prev.unlocked !== next.unlocked) {
+        void pushLicenseToSupabase(supabaseConfig, authUser.id, next).catch(() => {});
+      }
+    },
+    [canPersistLocally, supabaseEnabled, supabaseConfig, authUser?.id]
+  );
+
+  const handleTogglePaymentMode = useCallback(
+    (mode: PaymentMode) => {
+      handleUpdateLicense((prev) => ({ ...prev, paymentMode: mode }));
+    },
+    [handleUpdateLicense]
+  );
 
   const handlePaymentSuccess = useCallback(
     (record: LicenseReceiptRecord) => {
-      setLicense((prev) => ({
+      const now = Date.now();
+      const prev = licenseRef.current;
+      const nextLicense: LicenseState = {
         ...prev,
         unlocked: true,
         licenseId: record.licenseId,
-        unlockedAt: record.createdAt,
+        unlockedAt: record.createdAt || now,
         activeReceipt: record,
-        attempts: [record, ...prev.attempts],
-      }));
+        attempts: [record, ...prev.attempts.filter((a) => a.id !== record.id)].slice(0, 25),
+        updatedAt: now,
+      };
+      licenseRef.current = nextLicense;
+      setLicense(nextLicense);
+      if (canPersistLocally || !supabaseEnabled) {
+        saveLicenseState(nextLicense);
+      }
+      if (supabaseEnabled && authUser?.id) {
+        void pushLicenseToSupabase(supabaseConfig, authUser.id, nextLicense).then((res) => {
+          if (!res.ok) {
+            addToast(
+              'error',
+              `License unlocked on this device, but cloud backup failed: ${res.error}`
+            );
+          }
+        });
+      }
       addToast(
         'success',
         `Lifetime Access Unlocked! License ID: ${record.licenseId}`
       );
     },
-    [addToast]
+    [addToast, canPersistLocally, supabaseEnabled, supabaseConfig, authUser?.id]
   );
 
   const handlePaymentFailed = useCallback(
     (record: LicenseReceiptRecord) => {
-      setLicense((prev) => ({
+      handleUpdateLicense((prev) => ({
         ...prev,
         attempts: [record, ...prev.attempts],
       }));
       addToast('error', record.failureReason || 'Payment failed. Please retry.');
     },
-    [addToast]
+    [addToast, handleUpdateLicense]
   );
 
   const handleLaunchKaggleWizard = useCallback(() => {
@@ -2743,7 +2817,7 @@ export default function App() {
           setSettingsOpen(false);
           setKaggleWizardOpen(true);
         }}
-        onUpdateLicense={setLicense}
+        onUpdateLicense={handleUpdateLicense}
         onSaveEndpoint={handleSaveEndpoint}
         onDeleteEndpoint={handleDeleteEndpoint}
         onRestoreDefaultQwen={handleRestoreDefaultQwen}
