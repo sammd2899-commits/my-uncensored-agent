@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Brain,
   Check,
+  Loader2,
   Lock,
   Pencil,
   Plus,
@@ -21,6 +22,12 @@ import type {
 } from '../types';
 import { DEFAULT_AGENT_SETTINGS } from '../utils/storage';
 import { generateSalt, hashPin, verifyPin } from '../utils/cryptoUtils';
+import {
+  MEMORY_PROMPT_LIMITS,
+  estimateActiveMemoryTokens,
+  normalizeMemoryCategory,
+  selectMemoriesForPrompt,
+} from '../utils/memoryUtils';
 
 /* ======================== 1. MODEL PARAMETERS TAB ======================== */
 
@@ -220,24 +227,32 @@ export function ModelParametersPanel({
 interface MemoryPanelProps {
   memories: MemoryItem[];
   autoSaveMemories: boolean;
+  isConsolidating?: boolean;
   onToggleAutoSave: (enabled: boolean) => void;
   onAddMemory: (content: string, category: string) => void;
   onUpdateMemory: (memory: MemoryItem) => void;
   onDeleteMemory: (id: string) => void;
+  onConsolidateMemories?: () => void;
 }
 
 export function MemoryPanel({
   memories,
   autoSaveMemories,
+  isConsolidating = false,
   onToggleAutoSave,
   onAddMemory,
   onUpdateMemory,
   onDeleteMemory,
+  onConsolidateMemories,
 }: MemoryPanelProps) {
   const [draft, setDraft] = useState('');
   const [category, setCategory] = useState('preference');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+
+  const enabledCount = memories.filter((m) => m.enabled && m.content.trim()).length;
+  const totalTokens = estimateActiveMemoryTokens(memories);
+  const promptPreviewCount = selectMemoriesForPrompt(memories).length;
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -251,20 +266,21 @@ export function MemoryPanel({
       <div>
         <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
           <Brain className="w-5 h-5 text-[#9B72CB]" />
-          <span>Persistent Personal Memory</span>
+          <span>Self-Learn & Distilled Memory (27B Ready)</span>
         </h3>
         <p className="text-[0.9375rem] sm:text-[0.96875rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
-          Enabled memories are automatically injected into your system context across all chats.
+          Automatically learns all memory types, merges duplicates, and injects only the sharpest{' '}
+          {MEMORY_PROMPT_LIMITS.MAX_ITEMS_PER_PROMPT} items (~{MEMORY_PROMPT_LIMITS.MAX_TOKENS_PER_PROMPT} tokens max) so your 27B model stays fast and focused.
         </p>
       </div>
 
       <label className="flex items-center justify-between gap-4 p-4 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 cursor-pointer">
         <div>
           <div className="text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
-            Auto-Save Memories
+            Auto-Learn &amp; Distill Memories
           </div>
           <div className="text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
-            After each reply, quietly extract new enduring facts/preferences using your active Custom Endpoint.
+            Quietly extracts Profile, Preferences, Tech Stack, Projects &amp; Rules/Corrections after each reply, updates conflicts, and auto-compresses excess items.
           </div>
         </div>
         <input
@@ -274,6 +290,28 @@ export function MemoryPanel({
           className="w-5 h-5 accent-[#9B72CB] cursor-pointer shrink-0"
         />
       </label>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/30 dark:bg-[#1E1F20]/50">
+        <div className="text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6]">
+          <span className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">{enabledCount}</span>{' '}
+          active ({promptPreviewCount} per-prompt · ~{totalTokens} tokens total)
+        </div>
+        {onConsolidateMemories && (
+          <button
+            type="button"
+            disabled={isConsolidating || enabledCount < 2}
+            onClick={onConsolidateMemories}
+            className="h-9 px-3.5 rounded-xl border border-[#DDE3EA] dark:border-[#333537] bg-white dark:bg-[#131314] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] disabled:opacity-45 text-[0.875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            {isConsolidating ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#9B72CB]" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 text-[#9B72CB]" />
+            )}
+            <span>{isConsolidating ? 'Refining...' : 'Refine & Compress Now'}</span>
+          </button>
+        )}
+      </div>
 
       <form onSubmit={handleAdd} className="space-y-3">
         <textarea
@@ -287,7 +325,7 @@ export function MemoryPanel({
               setDraft('');
             }
           }}
-          placeholder="Add a fact or preference (e.g. I run Qwen 27B on Kaggle T4 GPUs, prefer concise TypeScript examples...)"
+          placeholder="Add a fact, rule, or preference (e.g. Runs Qwen 27B on Kaggle T4 GPUs, keep answers concise...)"
           aria-label="New memory fact or preference"
           className="w-full min-h-[88px] px-4 py-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[1rem] leading-6 text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/70 dark:placeholder:text-[#9AA0A6]/60 resize-y focus:outline-none focus:border-[#4285F4]"
         />
@@ -302,6 +340,7 @@ export function MemoryPanel({
             <option value="profile">Profile</option>
             <option value="stack">Tech Stack</option>
             <option value="project">Project</option>
+            <option value="rule">Rule / Correction</option>
           </select>
           <button
             type="submit"
@@ -384,7 +423,7 @@ export function MemoryPanel({
                       {mem.content}
                     </p>
                     <span className="inline-block mt-1 text-[0.8125rem] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
-                      {mem.category}
+                      {normalizeMemoryCategory(mem.category)}
                     </span>
                   </>
                 )}

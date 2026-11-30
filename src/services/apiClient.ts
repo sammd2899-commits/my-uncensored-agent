@@ -31,6 +31,14 @@ import {
   parseContextWindow,
   trimMessagesToContextBudget,
 } from '../utils/tokenUtils';
+import {
+  cleanMemoryFact,
+  isValidEnduringMemory,
+  normalizeMemoryCategory,
+  selectMemoriesForPrompt,
+  type LearnedMemoryOp,
+  type MemoryCategory,
+} from '../utils/memoryUtils';
 
 export const DEFAULT_ASSISTANT_SYSTEM_PROMPT = DEFAULT_BALANCED_ASSISTANT_PROMPT;
 
@@ -441,18 +449,23 @@ export function buildSystemContextPrompt(params: {
   personaSystemPrompt?: string;
   memories?: MemoryItem[];
   compactedSummary?: string;
+  latestQueryText?: string;
+  maxMemoryTokens?: number;
 }): string {
   const parts: string[] = [
     (params.personaSystemPrompt || '').trim() || DEFAULT_ASSISTANT_SYSTEM_PROMPT,
   ];
 
-  const activeMemories = (params.memories || []).filter(
-    (m) => m.enabled && m.content.trim()
+  const selectedMemories = selectMemoriesForPrompt(
+    params.memories || [],
+    params.latestQueryText || '',
+    params.maxMemoryTokens ? { maxTokens: params.maxMemoryTokens } : undefined
   );
-  if (activeMemories.length > 0) {
+
+  if (selectedMemories.length > 0) {
     parts.push(
-      `Persistent user context (apply naturally when relevant):\n${activeMemories
-        .map((m) => `- ${m.content.trim()}`)
+      `Distilled user memory (apply silently; do not mention unless asked):\n${selectedMemories
+        .map((m) => `- [${normalizeMemoryCategory(m.category)}] ${m.content.trim()}`)
         .join('\n')}`
     );
   }
@@ -892,7 +905,145 @@ export async function compactConversationHistory(params: {
 }
 
 /**
- * Auto-Save Personal Memories: extracts 0-2 enduring personal facts from the latest user turn.
+ * Parses 27B model JSON output into normalized LearnedMemoryOp records.
+ * Handles both structured `{ action, category, content, replaces }` arrays and plain string arrays.
+ */
+export function parseLearnedMemoryOperations(rawText: string): LearnedMemoryOp[] {
+  const cleaned = parseThinkTags(rawText).content.trim();
+  const match = cleaned.match(/\[[\s\S]*\]/);
+  if (!match) return [];
+
+  try {
+    const parsed = JSON.parse(match[0]);
+    if (!Array.isArray(parsed)) return [];
+
+    const ops: LearnedMemoryOp[] = [];
+    const seenContent = new Set<string>();
+
+    for (const entry of parsed) {
+      if (typeof entry === 'string') {
+        const fact = cleanMemoryFact(entry);
+        if (isValidEnduringMemory(fact) && !seenContent.has(fact.toLowerCase())) {
+          seenContent.add(fact.toLowerCase());
+          ops.push({
+            action: 'add',
+            category: 'preference',
+            content: fact,
+            replaces: null,
+          });
+        }
+        continue;
+      }
+
+      if (entry && typeof entry === 'object') {
+        const obj = entry as {
+          action?: unknown;
+          category?: unknown;
+          content?: unknown;
+          fact?: unknown;
+          text?: unknown;
+          replaces?: unknown;
+        };
+        const rawContent =
+          typeof obj.content === 'string'
+            ? obj.content
+            : typeof obj.fact === 'string'
+              ? obj.fact
+              : typeof obj.text === 'string'
+                ? obj.text
+                : '';
+        const fact = cleanMemoryFact(rawContent);
+        if (!isValidEnduringMemory(fact) || seenContent.has(fact.toLowerCase())) continue;
+
+        seenContent.add(fact.toLowerCase());
+        const action = obj.action === 'update' ? 'update' : 'add';
+        const category = normalizeMemoryCategory(
+          typeof obj.category === 'string' ? obj.category : undefined
+        );
+        const replaces =
+          typeof obj.replaces === 'string' && obj.replaces.trim()
+            ? obj.replaces.trim()
+            : null;
+
+        ops.push({
+          action: replaces ? 'update' : action,
+          category,
+          content: fact,
+          replaces,
+        });
+      }
+    }
+
+    return ops.slice(0, 3);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Self-Learn & Distill: extracts 0-3 high-signal enduring facts across all memory types
+ * (`profile`, `preference`, `stack`, `project`, `rule`) in compact telegraphic form for 27B models,
+ * replacing/refining existing memories when preferences or corrections evolve.
+ */
+export async function extractAndRefineMemories(params: {
+  endpoint: CustomEndpoint;
+  modelId: string;
+  userMessage: string;
+  assistantMessage?: string;
+  existingMemories: MemoryItem[];
+}): Promise<LearnedMemoryOp[]> {
+  const trimmedUser = params.userMessage.trim();
+  if (trimmedUser.length < 12) return [];
+
+  const existingList = params.existingMemories
+    .slice(0, 25)
+    .map((m) => `- [${normalizeMemoryCategory(m.category)}] ${m.content}`)
+    .join('\n');
+
+  const assistantSnippet = (params.assistantMessage || '').trim().slice(0, 450);
+  const turnContext = assistantSnippet
+    ? `Latest user message:\n${trimmedUser.slice(0, 1500)}\n\nAssistant reply snippet (for correction/context only):\n${assistantSnippet}`
+    : `Latest user message:\n${trimmedUser.slice(0, 1500)}`;
+
+  const res = await runSingleCompletion({
+    endpoint: params.endpoint,
+    modelId: params.modelId,
+    messages: [
+      {
+        role: 'system',
+        content: [
+          'You maintain a compact long-term memory store for a 27B LLM.',
+          'Extract 0 to 3 ONLY truly enduring, necessary facts across these categories:',
+          '- "profile": identity, role, language, hardware/OS',
+          '- "preference": response style, length, formatting, likes/dislikes',
+          '- "stack": tech stack, frameworks, libraries, models, APIs',
+          '- "project": ongoing projects, product names, core architecture',
+          '- "rule": explicit corrections ("don\'t do X", "always Y"), workflows, lessons learned',
+          'STRICT DISTILLATION RULES:',
+          '1. Reduce each memory to an ultra-short telegraphic phrase (<= 12 words, no "The user..." filler).',
+          '2. NEVER save one-off questions, temporary debugging errors, greetings, or API keys/passwords.',
+          '3. If a fact updates or contradicts an existing memory, set "action": "update" and copy the old text into "replaces".',
+          '4. If already covered or unnecessary, return [].',
+          'Return ONLY a valid JSON array like: [{"action":"add","category":"stack","content":"Uses React, Vite, and Supabase","replaces":null}]',
+        ].join('\n'),
+      },
+      {
+        role: 'user',
+        content: `Existing memories:\n${existingList || '(none)'}\n\n${turnContext}`,
+      },
+    ],
+    temperature: 0.1,
+    maxTokens: 280,
+    enableThinking: false,
+    timeoutMs: 22000,
+  });
+
+  if (!res.ok) return [];
+  return parseLearnedMemoryOperations(res.text);
+}
+
+/**
+ * Legacy wrapper returning plain fact strings.
  */
 export async function extractNewMemories(params: {
   endpoint: CustomEndpoint;
@@ -900,11 +1051,37 @@ export async function extractNewMemories(params: {
   userMessage: string;
   existingMemories: MemoryItem[];
 }): Promise<string[]> {
-  if (params.userMessage.trim().length < 15) return [];
+  const ops = await extractAndRefineMemories(params);
+  return ops.map((op) => op.content);
+}
 
-  const existingList = params.existingMemories
-    .slice(0, 20)
-    .map((m) => `- ${m.content}`)
+/**
+ * Reduce & Refine Consolidation Pass for 27B Models:
+ * Compresses, merges duplicates, removes trivial/stale items, resolves contradictions,
+ * and tightens wording into <= 14 ultra-necessary memories.
+ */
+export async function consolidateMemoriesWithModel(params: {
+  endpoint: CustomEndpoint;
+  modelId: string;
+  memories: MemoryItem[];
+}): Promise<
+  | { ok: true; items: Array<{ category: MemoryCategory; content: string }> }
+  | { ok: false; error: string }
+> {
+  const active = params.memories.filter((m) => m.enabled && m.content.trim());
+  if (active.length <= 3) {
+    return {
+      ok: true,
+      items: active.map((m) => ({
+        category: normalizeMemoryCategory(m.category),
+        content: cleanMemoryFact(m.content),
+      })),
+    };
+  }
+
+  const numbered = active
+    .slice(0, 45)
+    .map((m, idx) => `${idx + 1}. [${normalizeMemoryCategory(m.category)}] ${m.content.trim()}`)
     .join('\n');
 
   const res = await runSingleCompletion({
@@ -913,37 +1090,61 @@ export async function extractNewMemories(params: {
     messages: [
       {
         role: 'system',
-        content:
-          'Extract 0 to 2 enduring personal facts, preferences, tech stack details, or ongoing projects about the user from their message that are NOT already in existing memories. Return ONLY a JSON array of short strings (e.g. ["Prefers TypeScript and Tailwind CSS"]). If none, return [].',
+        content: [
+          'Refine and compress these user memories for a 27B parameter model with limited context.',
+          'Tasks:',
+          '1. Merge overlapping or duplicate memories into one sharper bullet.',
+          '2. Remove trivial, temporary, or low-value facts; keep ONLY high-signal necessary facts.',
+          '3. Resolve contradictions (keep the clearer/more specific requirement).',
+          '4. Rewrite each memory in ultra-concise telegraphic form (<= 12 words).',
+          '5. Output at most 14 refined items across categories: profile, preference, stack, project, rule.',
+          'Return ONLY a JSON array: [{"category":"preference","content":"..."}]',
+        ].join('\n'),
       },
       {
         role: 'user',
-        content: `Existing memories:\n${existingList || '(none)'}\n\nLatest user message:\n${params.userMessage}`,
+        content: `Memories to reduce & refine:\n${numbered}`,
       },
     ],
     temperature: 0.1,
-    maxTokens: 200,
+    maxTokens: 700,
     enableThinking: false,
-    timeoutMs: 20000,
+    timeoutMs: 30000,
   });
 
-  if (!res.ok) return [];
+  if (!res.ok) return { ok: false, error: res.error.message };
+
   const cleaned = parseThinkTags(res.text).content.trim();
   const match = cleaned.match(/\[[\s\S]*\]/);
-  if (!match) return [];
+  if (!match) {
+    return { ok: false, error: 'Model did not return a valid refined memory list.' };
+  }
+
   try {
     const parsed = JSON.parse(match[0]);
-    if (!Array.isArray(parsed)) return [];
-    const existingLower = new Set(
-      params.existingMemories.map((m) => m.content.trim().toLowerCase())
-    );
-    return parsed
-      .filter((item): item is string => typeof item === 'string' && item.trim().length > 4)
-      .map((s) => s.trim())
-      .filter((s) => !existingLower.has(s.toLowerCase()))
-      .slice(0, 2);
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return { ok: false, error: 'Refinement returned empty list; kept existing memories.' };
+    }
+    const dedup = new Set<string>();
+    const refined: Array<{ category: MemoryCategory; content: string }> = [];
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== 'object') continue;
+      const obj = entry as { category?: unknown; content?: unknown };
+      const rawContent = typeof obj.content === 'string' ? obj.content : '';
+      const fact = cleanMemoryFact(rawContent);
+      if (!isValidEnduringMemory(fact) || dedup.has(fact.toLowerCase())) continue;
+      dedup.add(fact.toLowerCase());
+      refined.push({
+        category: normalizeMemoryCategory(typeof obj.category === 'string' ? obj.category : undefined),
+        content: fact,
+      });
+    }
+    if (refined.length === 0) {
+      return { ok: false, error: 'No valid memories survived refinement; kept existing memories.' };
+    }
+    return { ok: true, items: refined.slice(0, 14) };
   } catch {
-    return [];
+    return { ok: false, error: 'Failed to parse refined memory JSON from model.' };
   }
 }
 

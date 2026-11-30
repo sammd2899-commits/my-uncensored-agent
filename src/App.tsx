@@ -86,10 +86,17 @@ import {
 import { generateChatTitle } from './utils/streamParser';
 import { estimateChatTokens, estimateTokens, parseContextWindow } from './utils/tokenUtils';
 import {
+  applyMemoryLearningOperations,
+  normalizeMemoryCategory,
+  reconcileConsolidatedMemories,
+  shouldAutoConsolidateMemories,
+} from './utils/memoryUtils';
+import {
   buildSystemContextPrompt,
   compactConversationHistory,
+  consolidateMemoriesWithModel,
   executeAutonomousStep,
-  extractNewMemories,
+  extractAndRefineMemories,
   generateImageCompletion,
   optimizePrompt,
   planAutonomousSteps,
@@ -105,6 +112,7 @@ import {
   deleteChatFromSupabase,
   deleteEndpointFromSupabase,
   deleteFolderFromSupabase,
+  deleteMemoriesFromSupabase,
   deleteMemoryFromSupabase,
   deletePersonaFromSupabase,
   deleteSlashCommandFromSupabase,
@@ -222,6 +230,7 @@ export default function App() {
   const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null);
   const [isRedesigning, setIsRedesigning] = useState(false);
   const [isCompacting, setIsCompacting] = useState(false);
+  const [isConsolidatingMemories, setIsConsolidatingMemories] = useState(false);
   const [lastSuccessAt, setLastSuccessAt] = useState<number | null>(null);
   const [pendingPreview, setPendingPreview] = useState<PendingAgentPreview | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -237,6 +246,10 @@ export default function App() {
   const machiavelliLoadedRef = useRef(false);
   const licenseRef = useRef<LicenseState>(license);
   licenseRef.current = license;
+  const memoriesRef = useRef<MemoryItem[]>(memories);
+  memoriesRef.current = memories;
+  const consolidatingRef = useRef(false);
+  const lastConsolidatedAtRef = useRef(0);
 
   useEffect(() => {
     const handlePopState = () => setCurrentPath(window.location.pathname);
@@ -893,36 +906,143 @@ export default function App() {
     []
   );
 
-  // Quietly extract new personal memories after a successful reply if Auto-Save Memories is ON
+  // Quietly self-learn & distill all memory types after a reply, updating conflicts & compressing when needed
+  const runMemoryConsolidation = useCallback(
+    async (
+      endpoint: CustomEndpoint,
+      modelId: string,
+      options?: { silent?: boolean }
+    ) => {
+      if (consolidatingRef.current) return;
+      const snapshot = memoriesRef.current;
+      const enabledCount = snapshot.filter((m) => m.enabled && m.content.trim()).length;
+      if (enabledCount < 2) {
+        if (!options?.silent) {
+          addToast('info', 'Add at least 2 active memories before compressing.');
+        }
+        return;
+      }
+
+      consolidatingRef.current = true;
+      setIsConsolidatingMemories(true);
+      try {
+        const res = await consolidateMemoriesWithModel({
+          endpoint,
+          modelId,
+          memories: snapshot,
+        });
+        if (!res.ok) {
+          if (!options?.silent) addToast('error', `Memory refinement failed: ${res.error}`);
+          return;
+        }
+
+        const reconciled = reconcileConsolidatedMemories({
+          existing: memoriesRef.current,
+          refinedItems: res.items,
+          createIdFn: createId,
+        });
+
+        memoriesRef.current = reconciled.nextMemories;
+        setMemories(reconciled.nextMemories);
+        lastConsolidatedAtRef.current = Date.now();
+
+        if (supabaseEnabled && authUser?.id) {
+          if (reconciled.upserted.length > 0) {
+            void pushMemoriesToSupabase(supabaseConfig, authUser.id, reconciled.upserted).catch(
+              () => {}
+            );
+          }
+          if (reconciled.deletedIds.length > 0) {
+            void deleteMemoriesFromSupabase(
+              supabaseConfig,
+              authUser.id,
+              reconciled.deletedIds
+            ).catch(() => {});
+          }
+        }
+
+        if (!options?.silent) {
+          addToast(
+            'success',
+            `Refined ${reconciled.beforeEnabledCount} → ${reconciled.afterEnabledCount} essential memories for your 27B model.`
+          );
+        } else if (reconciled.deletedIds.length > 0) {
+          addToast(
+            'info',
+            `Refined & compressed memories (${reconciled.beforeEnabledCount} → ${reconciled.afterEnabledCount}) for 27B efficiency.`
+          );
+        }
+      } finally {
+        consolidatingRef.current = false;
+        setIsConsolidatingMemories(false);
+      }
+    },
+    [supabaseEnabled, supabaseConfig, authUser?.id, addToast]
+  );
+
   const runAutoMemoryExtraction = useCallback(
-    async (endpoint: CustomEndpoint, modelId: string, latestUserPrompt: string) => {
+    async (
+      endpoint: CustomEndpoint,
+      modelId: string,
+      latestUserPrompt: string,
+      assistantReply?: string
+    ) => {
       if (!agentSettings.autoSaveMemories) return;
-      const newFacts = await extractNewMemories({
+      const ops = await extractAndRefineMemories({
         endpoint,
         modelId,
         userMessage: latestUserPrompt,
-        existingMemories: memories,
+        assistantMessage: assistantReply,
+        existingMemories: memoriesRef.current,
       });
-      if (newFacts.length === 0) return;
-      const now = Date.now();
-      const created: MemoryItem[] = newFacts.map((fact) => ({
-        id: createId('mem'),
-        content: fact,
-        category: 'auto',
-        enabled: true,
-        createdAt: now,
-        updatedAt: now,
-      }));
-      setMemories((prev) => {
-        const next = [...created, ...prev];
-        if (supabaseEnabled && authUser?.id) {
-          void pushMemoriesToSupabase(supabaseConfig, authUser.id, created).catch(() => {});
-        }
-        return next;
+      if (ops.length === 0) return;
+
+      const applied = applyMemoryLearningOperations({
+        existing: memoriesRef.current,
+        operations: ops,
+        createIdFn: createId,
       });
-      addToast('info', `Auto-saved ${created.length} new personal memor${created.length === 1 ? 'y' : 'ies'}.`);
+
+      if (applied.upserted.length === 0) return;
+
+      memoriesRef.current = applied.nextMemories;
+      setMemories(applied.nextMemories);
+
+      if (supabaseEnabled && authUser?.id) {
+        void pushMemoriesToSupabase(supabaseConfig, authUser.id, applied.upserted).catch(
+          () => {}
+        );
+      }
+
+      const summaryParts: string[] = [];
+      if (applied.addedCount > 0) {
+        summaryParts.push(
+          `learned ${applied.addedCount} new memor${applied.addedCount === 1 ? 'y' : 'ies'}`
+        );
+      }
+      if (applied.updatedCount > 0) {
+        summaryParts.push(
+          `refined ${applied.updatedCount} existing memor${applied.updatedCount === 1 ? 'y' : 'ies'}`
+        );
+      }
+      if (summaryParts.length > 0) {
+        addToast('info', `Self-learned: ${summaryParts.join(' & ')}.`);
+      }
+
+      // Automatically reduce & refine once active memories cross the 27B efficiency threshold
+      const cooldownElapsed = Date.now() - lastConsolidatedAtRef.current > 120000;
+      if (cooldownElapsed && shouldAutoConsolidateMemories(applied.nextMemories)) {
+        void runMemoryConsolidation(endpoint, modelId, { silent: true });
+      }
     },
-    [agentSettings.autoSaveMemories, memories, supabaseEnabled, supabaseConfig, authUser?.id, addToast]
+    [
+      agentSettings.autoSaveMemories,
+      supabaseEnabled,
+      supabaseConfig,
+      authUser?.id,
+      addToast,
+      runMemoryConsolidation,
+    ]
   );
 
   // Step 2 core streaming handler: streams the actual answer (`stream: true`) using functional
@@ -1107,10 +1227,15 @@ export default function App() {
         }
       }
 
+      const fallbackQuery =
+        latestUserPrompt ||
+        [...historyForModel].reverse().find((m) => m.role === 'user')?.content ||
+        '';
       const systemPrompt = buildSystemContextPrompt({
         personaSystemPrompt: effectivePersonaPrompt,
         memories,
         compactedSummary,
+        latestQueryText: fallbackQuery,
       });
 
       let fallbackPromise: Promise<void> | null = null;
@@ -1212,7 +1337,7 @@ export default function App() {
               abortControllerRef.current = null;
               scrollToBottomIfFollowing();
               if (latestUserPrompt) {
-                void runAutoMemoryExtraction(endpoint, modelId, latestUserPrompt);
+                void runAutoMemoryExtraction(endpoint, modelId, latestUserPrompt, content);
               }
             },
             onError: (error) => {
@@ -2229,8 +2354,8 @@ export default function App() {
     const now = Date.now();
     const mem: MemoryItem = {
       id: createId('mem'),
-      content,
-      category,
+      content: content.trim(),
+      category: normalizeMemoryCategory(category),
       enabled: true,
       createdAt: now,
       updatedAt: now,
@@ -2241,6 +2366,30 @@ export default function App() {
     }
     addToast('success', 'Memory added.');
   };
+
+  const handleConsolidateMemories = useCallback(() => {
+    if (!activeEndpoint || activeEndpoint.apiMode === 'image-generation') {
+      const textEp = endpoints.find(
+        (ep) =>
+          ep.apiMode !== 'image-generation' &&
+          Boolean(ep.url.trim()) &&
+          !ep.url.includes('your-ngrok-url')
+      );
+      if (!textEp) {
+        addToast('error', 'Configure a live text model endpoint first to refine memories.');
+        return;
+      }
+      void runMemoryConsolidation(
+        textEp,
+        textEp.defaultModel || textEp.discoveredModels[0] || ''
+      );
+      return;
+    }
+    void runMemoryConsolidation(
+      activeEndpoint,
+      activeModelId || activeEndpoint.defaultModel || ''
+    );
+  }, [activeEndpoint, activeModelId, endpoints, runMemoryConsolidation, addToast]);
 
   const handleUpdateMemory = (memory: MemoryItem) => {
     setMemories((prev) => prev.map((m) => (m.id === memory.id ? memory : m)));
@@ -2839,6 +2988,8 @@ export default function App() {
         onAddMemory={handleAddMemory}
         onUpdateMemory={handleUpdateMemory}
         onDeleteMemory={handleDeleteMemory}
+        isConsolidatingMemories={isConsolidatingMemories}
+        onConsolidateMemories={handleConsolidateMemories}
         onAddSlashCommand={handleAddSlashCommand}
         onDeleteSlashCommand={handleDeleteSlashCommand}
         onUpdateSecuritySettings={setSecuritySettings}

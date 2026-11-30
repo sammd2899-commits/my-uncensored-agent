@@ -107,6 +107,8 @@ interface SettingsModalProps {
   onAddMemory: (content: string, category: string) => void;
   onUpdateMemory: (memory: MemoryItem) => void;
   onDeleteMemory: (id: string) => void;
+  isConsolidatingMemories?: boolean;
+  onConsolidateMemories?: () => void;
   onAddSlashCommand: (cmd: Omit<SlashCommand, 'id'>) => void;
   onDeleteSlashCommand: (id: string) => void;
   onUpdateSecuritySettings: (next: SecuritySettings) => void;
@@ -263,6 +265,8 @@ export function SettingsModal({
   onAddMemory,
   onUpdateMemory,
   onDeleteMemory,
+  isConsolidatingMemories,
+  onConsolidateMemories,
   onAddSlashCommand,
   onDeleteSlashCommand,
   onUpdateSecuritySettings,
@@ -707,12 +711,14 @@ export function SettingsModal({
                   <MemoryPanel
                     memories={memories}
                     autoSaveMemories={agentSettings.autoSaveMemories}
+                    isConsolidating={isConsolidatingMemories}
                     onToggleAutoSave={(autoSaveMemories) =>
                       onUpdateAgentSettings({ ...agentSettings, autoSaveMemories })
                     }
                     onAddMemory={onAddMemory}
                     onUpdateMemory={onUpdateMemory}
                     onDeleteMemory={onDeleteMemory}
+                    onConsolidateMemories={onConsolidateMemories}
                   />
                 )}
 

@@ -881,3 +881,103 @@ test('normalizeCloudLicense and mergeCloudLicenses preserve unlocked lifetime li
   assert.equal(malformed?.licenseId, null);
   assert.equal(normalizeCloudLicense(null), null);
 });
+
+test('27B self-learn memory engine distills facts, resolves contradictions, budgets context, and reconciles consolidation', async () => {
+  const {
+    MEMORY_PROMPT_LIMITS,
+    applyMemoryLearningOperations,
+    cleanMemoryFact,
+    isValidEnduringMemory,
+    normalizeMemoryCategory,
+    reconcileConsolidatedMemories,
+    selectMemoriesForPrompt,
+  } = await import('./memoryUtils');
+  const { parseLearnedMemoryOperations } = await import('../services/apiClient');
+
+  // 1. Telegraphic distillation & secret/noise filtering
+  assert.equal(cleanMemoryFact('  - The user prefers concise TypeScript answers. '), 'Prefers concise TypeScript answers');
+  assert.equal(cleanMemoryFact('Remember: The user is building Lumina AI'), 'Building Lumina AI');
+  assert.equal(normalizeMemoryCategory('Tech Stack'), 'stack');
+  assert.equal(normalizeMemoryCategory('correction'), 'rule');
+  assert.equal(isValidEnduringMemory('sk-proj-1234567890abcdefghij'), false);
+  assert.equal(isValidEnduringMemory('User said hello'), false);
+  assert.equal(isValidEnduringMemory('Prefers short answers'), true);
+
+  // 2. Parsing structured JSON from 27B model (including <think> strip)
+  const ops = parseLearnedMemoryOperations(
+    `<think>evaluating turn</think>
+    [
+      {"action":"update","category":"preference","content":"Prefers ultra-concise bullet replies","replaces":"Prefers detailed essays"},
+      {"action":"add","category":"rule","content":"Always verify TypeScript builds before finishing","replaces":null},
+      {"action":"add","category":"stack","content":"API key is sk-live-secret999999999","replaces":null}
+    ]`
+  );
+  assert.equal(ops.length, 2);
+  assert.equal(ops[0].action, 'update');
+  assert.equal(ops[0].category, 'preference');
+  assert.equal(ops[1].category, 'rule');
+
+  // 3. In-place contradiction/update replacement without duplicate growth
+  let seq = 0;
+  const nextId = (prefix: string) => `${prefix}-${++seq}`;
+  const existing = [
+    {
+      id: 'mem-old-1',
+      content: 'Prefers detailed essays',
+      category: 'preference',
+      enabled: true,
+      createdAt: 100,
+      updatedAt: 100,
+    },
+    {
+      id: 'mem-disabled',
+      content: 'Old disabled note',
+      category: 'profile',
+      enabled: false,
+      createdAt: 90,
+      updatedAt: 90,
+    },
+  ];
+  const applied = applyMemoryLearningOperations({
+    existing,
+    operations: ops,
+    createIdFn: nextId,
+    now: 5000,
+  });
+  assert.equal(applied.updatedCount, 1);
+  assert.equal(applied.addedCount, 1);
+  assert.equal(applied.nextMemories.find((m) => m.id === 'mem-old-1')?.content, 'Prefers ultra-concise bullet replies');
+
+  // 4. 27B Context Budget Selection ranks relevant stack/projects + core rules within cap
+  const manyMemories = Array.from({ length: 24 }, (_, idx) => ({
+    id: `m-${idx}`,
+    content:
+      idx === 19
+        ? 'Building Lumina Razorpay INR checkout backend on Render'
+        : idx === 0
+          ? 'Always keep answers short and direct'
+          : `Unrelated archived topic number ${idx} with extra words for token weight`,
+    category: idx === 0 ? 'rule' : idx === 19 ? 'project' : 'project',
+    enabled: true,
+    createdAt: 1000 + idx,
+    updatedAt: 1000 + idx,
+  }));
+  const selected = selectMemoriesForPrompt(manyMemories, 'Fix my Razorpay INR checkout issue');
+  assert.ok(selected.length <= MEMORY_PROMPT_LIMITS.MAX_ITEMS_PER_PROMPT);
+  assert.equal(selected.some((m) => m.id === 'm-0'), true);
+  assert.equal(selected.some((m) => m.id === 'm-19'), true);
+
+  // 5. Consolidation reconciliation keeps disabled memories and lists obsolete IDs for deletion
+  const reconciled = reconcileConsolidatedMemories({
+    existing: applied.nextMemories,
+    refinedItems: [
+      { category: 'preference', content: 'Prefers ultra-concise bullet replies' },
+    ],
+    createIdFn: nextId,
+    now: 9000,
+  });
+  assert.equal(reconciled.afterEnabledCount, 1);
+  assert.equal(reconciled.deletedIds.length, 1);
+  assert.equal(reconciled.nextMemories.some((m) => m.id === 'mem-disabled'), true);
+});
+

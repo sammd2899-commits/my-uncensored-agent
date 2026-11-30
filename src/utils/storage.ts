@@ -68,7 +68,7 @@ export const DEFAULT_AGENT_SETTINGS: AgentModeSettings = {
   maxTokens: 4096,
   repeatPenalty: 1.05,
   enableThinking: false,
-  autoSaveMemories: false,
+  autoSaveMemories: true,
   kaggleTimerEnabled: true,
 };
 

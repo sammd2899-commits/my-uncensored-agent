@@ -1,4 +1,5 @@
 import type { ChatMessage, MemoryItem } from '../types';
+import { selectMemoriesForPrompt } from './memoryUtils';
 
 export const DEFAULT_CONTEXT_WINDOW = 49152;
 export const SAFE_MAX_OUTPUT_TOKENS = 4096;
@@ -111,9 +112,15 @@ export function estimateChatTokens(params: {
     total += estimateTokens(params.systemPrompt) + 8;
   }
   if (params.memories && params.memories.length > 0) {
-    const active = params.memories.filter((m) => m.enabled);
-    if (active.length > 0) {
-      total += estimateTokens(active.map((m) => `- ${m.content}`).join('\n')) + 24;
+    const queryHints = [
+      params.draftText || '',
+      ...params.messages.slice(-3).map((m) => m.content || ''),
+    ]
+      .join(' ')
+      .trim();
+    const selected = selectMemoriesForPrompt(params.memories, queryHints);
+    if (selected.length > 0) {
+      total += estimateTokens(selected.map((m) => `- [${m.category}] ${m.content}`).join('\n')) + 24;
     }
   }
   if (params.compactedSummary) {

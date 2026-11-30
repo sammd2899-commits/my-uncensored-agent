@@ -1361,6 +1361,16 @@ export async function deleteMemoryFromSupabase(
   await client.from('memories').delete().eq('user_id', userId).eq('id', memoryId);
 }
 
+export async function deleteMemoriesFromSupabase(
+  config: SupabaseConfig,
+  userId: string,
+  memoryIds: string[]
+): Promise<void> {
+  const client = getSupabaseClient(config);
+  if (!client || !userId || memoryIds.length === 0) return;
+  await client.from('memories').delete().eq('user_id', userId).in('id', memoryIds);
+}
+
 export async function pushPersonasToSupabase(
   config: SupabaseConfig,
   userId: string,
