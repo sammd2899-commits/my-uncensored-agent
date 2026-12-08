@@ -227,8 +227,8 @@ export default function App() {
   const [kaggleWizardOpen, setKaggleWizardOpen] = useState(false);
   const [quickUrlOpen, setQuickUrlOpen] = useState(false);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactPreview | null>(null);
-  const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null);
-  const [isRedesigning, setIsRedesigning] = useState(false);
+  const [streamingByChat, setStreamingByChat] = useState<Record<string, string>>({});
+  const [redesigningByChat, setRedesigningByChat] = useState<Record<string, boolean>>({});
   const [isCompacting, setIsCompacting] = useState(false);
   const [isConsolidatingMemories, setIsConsolidatingMemories] = useState(false);
   const [lastSuccessAt, setLastSuccessAt] = useState<number | null>(null);
@@ -236,7 +236,11 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
 
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const activeRunsRef = useRef<Map<string, { controller: AbortController; messageId?: string }>>(
+    new Map()
+  );
+  const activeChatIdRef = useRef<string | null>(activeChatId);
+  activeChatIdRef.current = activeChatId;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef(true);
   const lastScrollTopRef = useRef(0);
@@ -250,6 +254,11 @@ export default function App() {
   memoriesRef.current = memories;
   const consolidatingRef = useRef(false);
   const lastConsolidatedAtRef = useRef(0);
+
+  const activeRunKey = activeChatId ?? '__new__';
+  const streamingMessageId = activeChatId ? (streamingByChat[activeChatId] ?? null) : null;
+  const isRedesigning = Boolean(redesigningByChat[activeRunKey]);
+  const streamingChatIds = useMemo(() => Object.keys(streamingByChat), [streamingByChat]);
 
   useEffect(() => {
     const handlePopState = () => setCurrentPath(window.location.pathname);
@@ -721,11 +730,99 @@ export default function App() {
 
   useEffect(() => {
     scrollToBottomIfFollowing();
-  }, [activeChat?.messages.length, scrollToBottomIfFollowing]);
+  }, [activeChatId, activeChat?.messages.length, scrollToBottomIfFollowing]);
 
-  const handleStopStreaming = useCallback(() => {
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
+  const registerChatRun = useCallback(
+    (runKey: string, controller: AbortController, messageId?: string) => {
+      activeRunsRef.current.set(runKey, { controller, messageId });
+      if (messageId) {
+        setStreamingByChat((prev) =>
+          prev[runKey] === messageId ? prev : { ...prev, [runKey]: messageId }
+        );
+      }
+    },
+    []
+  );
+
+  const clearChatRun = useCallback((runKey: string, controller?: AbortController) => {
+    const existing = activeRunsRef.current.get(runKey);
+    if (controller && existing && existing.controller !== controller) {
+      return;
+    }
+    activeRunsRef.current.delete(runKey);
+    setStreamingByChat((prev) => {
+      if (!(runKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[runKey];
+      return next;
+    });
+    setRedesigningByChat((prev) => {
+      if (!(runKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[runKey];
+      return next;
+    });
+  }, []);
+
+  const setChatRedesigning = useCallback((runKey: string, active: boolean) => {
+    setRedesigningByChat((prev) => {
+      if (active) {
+        return prev[runKey] ? prev : { ...prev, [runKey]: true };
+      }
+      if (!(runKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[runKey];
+      return next;
+    });
+  }, []);
+
+  const handleStopStreaming = useCallback((targetRunKey?: string) => {
+    const key = targetRunKey ?? activeChatIdRef.current ?? '__new__';
+    const run = activeRunsRef.current.get(key);
+    if (run) {
+      run.controller.abort();
+      activeRunsRef.current.delete(key);
+    }
+    setChats((prev) =>
+      prev.map((chat) => {
+        if (chat.id !== key) return chat;
+        return {
+          ...chat,
+          messages: chat.messages.map((m) => {
+            if (!m.phase) return m;
+            if (m.phase === 'generating-image' && !m.content) {
+              return {
+                ...m,
+                phase: undefined,
+                isThinking: false,
+                generatedImage: undefined,
+                content: 'Image generation cancelled.',
+              };
+            }
+            return { ...m, phase: undefined, isThinking: false };
+          }),
+        };
+      })
+    );
+    setStreamingByChat((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setRedesigningByChat((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
+
+  const stopAllStreaming = useCallback(() => {
+    for (const { controller } of activeRunsRef.current.values()) {
+      controller.abort();
+    }
+    activeRunsRef.current.clear();
     setChats((prev) =>
       prev.map((chat) => ({
         ...chat,
@@ -744,13 +841,12 @@ export default function App() {
         }),
       }))
     );
-    setStreamingMessageId(null);
-    setIsRedesigning(false);
+    setStreamingByChat({});
+    setRedesigningByChat({});
   }, []);
 
   const handleNewChat = useCallback(
     (folderId?: string | null) => {
-      handleStopStreaming();
       setPendingPreview(null);
       setActiveChatId(null);
       setPendingFolderId(folderId ?? null);
@@ -762,7 +858,7 @@ export default function App() {
       isNearBottomRef.current = true;
       setShowJumpToBottom(false);
     },
-    [endpoints, handleStopStreaming]
+    [endpoints]
   );
 
   const handleSelectEndpointAndModel = (endpointId: string, modelId: string) => {
@@ -1070,8 +1166,7 @@ export default function App() {
       } = params;
 
       const controller = new AbortController();
-      abortControllerRef.current = controller;
-      setStreamingMessageId(assistantMessageId);
+      registerChatRun(chatId, controller, assistantMessageId);
 
       // === IMAGE GENERATION ENDPOINT PATH (POST /images/generations, no SSE) ===
       if (endpoint.apiMode === 'image-generation') {
@@ -1164,13 +1259,15 @@ export default function App() {
               return updated;
             })
           );
-          setStreamingMessageId(null);
-          abortControllerRef.current = null;
-          scrollToBottomIfFollowing();
+          clearChatRun(chatId, controller);
+          if (activeChatIdRef.current === chatId) {
+            scrollToBottomIfFollowing();
+          }
           return;
         }
 
         if (imgRes.aborted || controller.signal.aborted) {
+          clearChatRun(chatId, controller);
           return;
         }
 
@@ -1199,8 +1296,7 @@ export default function App() {
             return updated;
           })
         );
-        setStreamingMessageId(null);
-        abortControllerRef.current = null;
+        clearChatRun(chatId, controller);
         return;
       }
 
@@ -1284,7 +1380,11 @@ export default function App() {
                       }
                 )
               );
-              window.requestAnimationFrame(() => scrollToBottomIfFollowing());
+              window.requestAnimationFrame(() => {
+                if (activeChatIdRef.current === chatId) {
+                  scrollToBottomIfFollowing();
+                }
+              });
             },
             onComplete: ({ content, reasoning }) => {
               settled = true;
@@ -1333,9 +1433,10 @@ export default function App() {
                   return updated;
                 })
               );
-              setStreamingMessageId(null);
-              abortControllerRef.current = null;
-              scrollToBottomIfFollowing();
+              clearChatRun(chatId, controller);
+              if (activeChatIdRef.current === chatId) {
+                scrollToBottomIfFollowing();
+              }
               if (latestUserPrompt) {
                 void runAutoMemoryExtraction(endpoint, modelId, latestUserPrompt, content);
               }
@@ -1362,8 +1463,10 @@ export default function App() {
                   'info',
                   `${endpoint.name} unreachable — switched to fallback: ${fallbackEp.name}`
                 );
-                setSelectedEndpointId(fallbackEp.id);
-                setSelectedModelId(fallbackModel);
+                if (activeChatIdRef.current === chatId) {
+                  setSelectedEndpointId(fallbackEp.id);
+                  setSelectedModelId(fallbackModel);
+                }
                 setChats((prev) =>
                   prev.map((chat) =>
                     chat.id !== chatId
@@ -1423,8 +1526,7 @@ export default function App() {
                   return updated;
                 })
               );
-              setStreamingMessageId(null);
-              abortControllerRef.current = null;
+              clearChatRun(chatId, controller);
             },
           }
         );
@@ -1457,8 +1559,7 @@ export default function App() {
               return updated;
             })
           );
-          setStreamingMessageId(null);
-          abortControllerRef.current = null;
+          clearChatRun(chatId, controller);
         }
       }
     },
@@ -1481,6 +1582,8 @@ export default function App() {
       runAutoMemoryExtraction,
       endpoints,
       addToast,
+      registerChatRun,
+      clearChatRun,
     ]
   );
 
@@ -1586,7 +1689,9 @@ export default function App() {
         };
         historyForModel = [userMessage];
         setChats((prev) => [newSession, ...prev]);
-        setActiveChatId(finalChatId);
+        if (activeChatIdRef.current === targetChatId) {
+          setActiveChatId(finalChatId);
+        }
         setPendingFolderId(null);
       }
 
@@ -1736,8 +1841,7 @@ export default function App() {
         }
 
         const loopController = new AbortController();
-        abortControllerRef.current = loopController;
-        setStreamingMessageId(assistantMessageId);
+        registerChatRun(targetChatId, loopController, assistantMessageId);
 
         const updateStepsOnMessage = (
           steps: AutonomousStep[],
@@ -1766,7 +1870,7 @@ export default function App() {
         );
 
         if (!planRes.ok && planRes.aborted) {
-          handleStopStreaming();
+          handleStopStreaming(targetChatId);
           return;
         }
 
@@ -1786,7 +1890,7 @@ export default function App() {
         const completedFindings: Array<{ title: string; output: string }> = [];
         for (let i = 0; i < steps.length; i += 1) {
           if (loopController.signal.aborted) {
-            handleStopStreaming();
+            handleStopStreaming(targetChatId);
             return;
           }
           steps[i] = { ...steps[i], status: 'running' };
@@ -1804,7 +1908,7 @@ export default function App() {
           });
 
           if (!stepRes.ok && stepRes.aborted) {
-            handleStopStreaming();
+            handleStopStreaming(targetChatId);
             return;
           }
 
@@ -1819,7 +1923,7 @@ export default function App() {
 
         // Step C: Synthesize final streamed response using step scratchpad
         if (loopController.signal.aborted) {
-          handleStopStreaming();
+          handleStopStreaming(targetChatId);
           return;
         }
         updateStepsOnMessage(steps, 'thinking');
@@ -1849,9 +1953,11 @@ export default function App() {
 
       // === PROMPT OPTIMIZER: PREVIEW & EDIT MODE ===
       if (agentSettings.executionMode === 'preview-edit') {
+        const previewRunKey = activeChatId ?? '__new__';
+        const previewOriginChatId = activeChatId;
         const controller = new AbortController();
-        abortControllerRef.current = controller;
-        setIsRedesigning(true);
+        registerChatRun(previewRunKey, controller);
+        setChatRedesigning(previewRunKey, true);
 
         const redesign = await runAgentPromptRedesign(
           optimizerEndpoint ?? activeEndpoint,
@@ -1861,8 +1967,7 @@ export default function App() {
           controller.signal
         );
 
-        setIsRedesigning(false);
-        abortControllerRef.current = null;
+        clearChatRun(previewRunKey, controller);
 
         if (!redesign.ok && redesign.aborted) {
           return;
@@ -1874,7 +1979,7 @@ export default function App() {
             rawUserText: trimmed,
             promptToSend: trimmed,
             wasOptimized: false,
-            targetChatId: activeChatId,
+            targetChatId: previewOriginChatId,
             editingUserMessageId,
             attachments,
           });
@@ -1884,7 +1989,7 @@ export default function App() {
         setPendingPreview({
           originalPrompt: trimmed,
           optimizedPrompt: redesign.optimizedPrompt,
-          chatId: activeChatId,
+          chatId: previewOriginChatId,
           editingUserMessageId,
           attachments,
         });
@@ -1960,11 +2065,9 @@ export default function App() {
         setPendingFolderId(null);
       }
 
-      setStreamingMessageId(assistantMessageId);
-      setIsRedesigning(true);
-
       const step1Controller = new AbortController();
-      abortControllerRef.current = step1Controller;
+      registerChatRun(targetChatId, step1Controller, assistantMessageId);
+      setChatRedesigning(targetChatId, true);
 
       // === Step 1 (Isolated Prompt Rewrite — stream: false, returns plain string only) ===
       let optimizedText = '';
@@ -1978,17 +2081,17 @@ export default function App() {
         });
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') {
-          handleStopStreaming();
+          handleStopStreaming(targetChatId);
           return;
         }
         // Any non-abort error automatically falls back to raw prompt so Step 2 always runs
         optimizedText = '';
       } finally {
-        setIsRedesigning(false);
+        setChatRedesigning(targetChatId, false);
       }
 
       if (step1Controller.signal.aborted) {
-        handleStopStreaming();
+        handleStopStreaming(targetChatId);
         return;
       }
 
@@ -2067,6 +2170,9 @@ export default function App() {
       isRedesigning,
       pendingFolderId,
       streamingMessageId,
+      registerChatRun,
+      clearChatRun,
+      setChatRedesigning,
     ]
   );
 
@@ -2228,9 +2334,9 @@ export default function App() {
     if (target) {
       void Promise.all(target.messages.map((m) => deleteGeneratedImage(m.id))).catch(() => {});
     }
+    handleStopStreaming(chatId);
     setChats((prev) => prev.filter((c) => c.id !== chatId));
     if (activeChatId === chatId) {
-      handleStopStreaming();
       setActiveChatId(null);
     }
     if (supabaseEnabled && authUser?.id) {
@@ -2475,7 +2581,7 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    handleStopStreaming();
+    stopAllStreaming();
     setSettingsOpen(false);
     setOnboardingOpen(false);
     await signOutFromSupabase(supabaseConfig);
@@ -2732,6 +2838,7 @@ export default function App() {
         chats={chats}
         folders={folders}
         activeChatId={activeChatId}
+        streamingChatIds={streamingChatIds}
         activeEndpoint={activeEndpoint}
         authUser={authUser}
         licenseUnlocked={license.unlocked}
@@ -2741,7 +2848,6 @@ export default function App() {
         onCloseMobile={() => setMobileSidebarOpen(false)}
         onNewChat={handleNewChat}
         onSelectChat={(id) => {
-          handleStopStreaming();
           setPendingPreview(null);
           setActiveChatId(id);
           isNearBottomRef.current = true;
@@ -2821,7 +2927,7 @@ export default function App() {
                   onForkFromMessage={handleForkFromMessage}
                   onPreviewArtifact={setActiveArtifact}
                   onOpenQuickUrl={() => setQuickUrlOpen(true)}
-                  onStopStreaming={handleStopStreaming}
+                  onStopStreaming={() => activeChat && handleStopStreaming(activeChat.id)}
                 />
               ))}
             </div>
@@ -2852,7 +2958,7 @@ export default function App() {
             value={inputValue}
             onChange={setInputValue}
             onSend={(text, atts) => void handleSendMessage(text, undefined, atts)}
-            onStop={handleStopStreaming}
+            onStop={() => handleStopStreaming(activeRunKey)}
             isBusy={isBusy}
             isRedesigning={isRedesigning}
             agentSettings={agentSettings}
@@ -2996,7 +3102,7 @@ export default function App() {
         onLockNow={() => setIsLocked(true)}
         onImportBackup={handleImportBackup}
         onClearHistory={() => {
-          handleStopStreaming();
+          stopAllStreaming();
           setChats([]);
           setActiveChatId(null);
         }}

@@ -11,6 +11,7 @@ import {
   Folder,
   FolderPlus,
   Link2Off,
+  Loader2,
   LogOut,
   Menu,
   MessageSquare,
@@ -30,6 +31,7 @@ interface SidebarProps {
   chats: ChatSession[];
   folders: ChatFolder[];
   activeChatId: string | null;
+  streamingChatIds?: string[];
   activeEndpoint: CustomEndpoint | undefined;
   authUser: AuthUserProfile | null;
   licenseUnlocked: boolean;
@@ -57,6 +59,7 @@ export function Sidebar({
   chats,
   folders,
   activeChatId,
+  streamingChatIds = [],
   activeEndpoint,
   authUser,
   licenseUnlocked,
@@ -86,7 +89,29 @@ export function Sidebar({
   const [newFolderName, setNewFolderName] = useState('');
   const [movingChatId, setMovingChatId] = useState<string | null>(null);
   const [sharingChatId, setSharingChatId] = useState<string | null>(null);
+  const [confirmDeleteChatId, setConfirmDeleteChatId] = useState<string | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!confirmDeleteChatId) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setConfirmDeleteChatId(null);
+    };
+    const timer = window.setTimeout(() => {
+      setConfirmDeleteChatId(null);
+    }, 8000);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.clearTimeout(timer);
+    };
+  }, [confirmDeleteChatId]);
+
+  useEffect(() => {
+    if (!mobileOpen) {
+      setConfirmDeleteChatId(null);
+    }
+  }, [mobileOpen]);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -125,6 +150,7 @@ export function Sidebar({
   const unpinnedChats = filteredChats.filter((c) => !c.pinned);
 
   const startRename = (chat: ChatSession) => {
+    setConfirmDeleteChatId(null);
     setRenamingId(chat.id);
     setRenameDraft(chat.title);
   };
@@ -164,6 +190,8 @@ export function Sidebar({
     const isRenaming = renamingId === chat.id;
     const isMoving = movingChatId === chat.id;
     const isShareOpen = sharingChatId === chat.id;
+    const isConfirmingDelete = confirmDeleteChatId === chat.id;
+    const isChatStreaming = streamingChatIds.includes(chat.id);
 
     return (
       <li key={chat.id} className="group relative">
@@ -215,7 +243,12 @@ export function Sidebar({
                 }}
                 className="flex-1 min-w-0 flex items-center gap-2.5 pl-3.5 pr-1 py-2.5 text-left text-[0.9375rem] sm:text-[0.96875rem] leading-snug cursor-pointer"
               >
-                {chat.pinned ? (
+                {isChatStreaming ? (
+                  <Loader2
+                    aria-label="Generating response"
+                    className="w-3.5 h-3.5 shrink-0 text-[#4285F4] animate-spin"
+                  />
+                ) : chat.pinned ? (
                   <Pin className="w-3.5 h-3.5 shrink-0 text-[#4285F4] fill-current" />
                 ) : (
                   <MessageSquare className="w-4 h-4 shrink-0 opacity-70" />
@@ -223,7 +256,13 @@ export function Sidebar({
                 <span className="truncate">{chat.title}</span>
               </button>
 
-              <div className="flex items-center pr-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity shrink-0">
+              <div
+                className={`flex items-center pr-1 transition-opacity shrink-0 ${
+                  isConfirmingDelete || isMoving || isShareOpen
+                    ? 'opacity-100'
+                    : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => onTogglePinChat(chat.id)}
@@ -238,6 +277,7 @@ export function Sidebar({
                 <button
                   type="button"
                   onClick={() => {
+                    setConfirmDeleteChatId(null);
                     if (chat.isPublic && chat.shareId) {
                       setSharingChatId(isShareOpen ? null : chat.id);
                     } else {
@@ -259,7 +299,10 @@ export function Sidebar({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMovingChatId(isMoving ? null : chat.id)}
+                  onClick={() => {
+                    setConfirmDeleteChatId(null);
+                    setMovingChatId(isMoving ? null : chat.id);
+                  }}
                   aria-label={`Move ${chat.title} to folder`}
                   title="Move to folder"
                   className="p-1 rounded-full text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
@@ -277,15 +320,60 @@ export function Sidebar({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onDeleteChat(chat.id)}
-                  aria-label={`Delete chat ${chat.title}`}
-                  title="Delete"
-                  className="p-1 rounded-full text-[#5F6368] dark:text-[#9AA0A6] hover:text-rose-500 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                  onClick={() => {
+                    setMovingChatId(null);
+                    setSharingChatId(null);
+                    setConfirmDeleteChatId(isConfirmingDelete ? null : chat.id);
+                  }}
+                  aria-label={
+                    isConfirmingDelete
+                      ? `Cancel deleting chat ${chat.title}`
+                      : `Delete chat ${chat.title}`
+                  }
+                  aria-expanded={isConfirmingDelete}
+                  title={isConfirmingDelete ? 'Cancel delete' : 'Delete (requires confirmation)'}
+                  className={`p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer ${
+                    isConfirmingDelete
+                      ? 'text-rose-500 bg-rose-500/15'
+                      : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-rose-500'
+                  }`}
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
               </div>
             </div>
+
+            {isConfirmingDelete && (
+              <div
+                role="alertdialog"
+                aria-label={`Confirm deleting ${chat.title}`}
+                className="mt-1 mx-2 p-2 rounded-xl bg-white dark:bg-[#131314] border border-rose-500/35 flex items-center justify-between gap-2 shadow-sm"
+              >
+                <span className="text-[0.75rem] font-medium text-rose-600 dark:text-rose-400 truncate pl-0.5">
+                  Delete this chat?
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteChatId(null)}
+                    className="h-7 px-2.5 rounded-lg bg-[#F0F4F9] dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] text-[0.72rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeleteChatId(null);
+                      onDeleteChat(chat.id);
+                    }}
+                    className="h-7 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[0.72rem] font-medium inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Confirm</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {isMoving && (
               <div className="mt-1 mx-2 p-1.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] flex flex-wrap gap-1">
@@ -547,22 +635,29 @@ export function Sidebar({
           </>
         ) : (
           <div className="flex flex-col items-center gap-1 pt-2">
-            {chats.slice(0, 6).map((chat) => (
-              <button
-                key={chat.id}
-                type="button"
-                onClick={() => onSelectChat(chat.id)}
-                title={chat.title}
-                aria-label={`Open chat ${chat.title}`}
-                className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  chat.id === activeChatId
-                    ? 'bg-[#D3E3FD] dark:bg-[#004A77]/55 text-[#041E49] dark:text-[#C2E7FF]'
-                    : 'text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
-                }`}
-              >
-                <MessageSquare className="w-4 h-4" />
-              </button>
-            ))}
+            {chats.slice(0, 6).map((chat) => {
+              const isChatStreaming = streamingChatIds.includes(chat.id);
+              return (
+                <button
+                  key={chat.id}
+                  type="button"
+                  onClick={() => onSelectChat(chat.id)}
+                  title={isChatStreaming ? `${chat.title} (generating...)` : chat.title}
+                  aria-label={`Open chat ${chat.title}`}
+                  className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                    chat.id === activeChatId
+                      ? 'bg-[#D3E3FD] dark:bg-[#004A77]/55 text-[#041E49] dark:text-[#C2E7FF]'
+                      : 'text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
+                  }`}
+                >
+                  {isChatStreaming ? (
+                    <Loader2 className="w-4 h-4 text-[#4285F4] animate-spin" />
+                  ) : (
+                    <MessageSquare className="w-4 h-4" />
+                  )}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
