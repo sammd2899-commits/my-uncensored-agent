@@ -107,7 +107,6 @@ export function Composer({
   const [personaName, setPersonaName] = useState('');
   const [personaDesc, setPersonaDesc] = useState('');
   const [personaPrompt, setPersonaPrompt] = useState('');
-  const [personaTemp, setPersonaTemp] = useState(0.7);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
   const [isListening, setIsListening] = useState(false);
@@ -252,13 +251,12 @@ export function Composer({
       name: personaName.trim(),
       description: personaDesc.trim() || 'Custom system persona',
       systemPrompt: personaPrompt.trim(),
-      temperature: personaTemp,
+      temperature: 0.65,
       isBuiltin: false,
     });
     setPersonaName('');
     setPersonaDesc('');
     setPersonaPrompt('');
-    setPersonaTemp(0.7);
     setCreatingPersona(false);
     setToolsOpen(false);
   };
@@ -617,22 +615,6 @@ export function Composer({
                             className="w-full p-3 rounded-xl bg-[#F0F4F9] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] leading-relaxed text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
                           />
 
-                          <div className="flex items-center justify-between text-[0.875rem] px-1">
-                            <span className="text-[#5F6368] dark:text-[#9AA0A6]">Default Temp</span>
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="range"
-                                min={0}
-                                max={1.5}
-                                step={0.05}
-                                value={personaTemp}
-                                onChange={(e) => setPersonaTemp(Number(e.target.value))}
-                                className="w-24 accent-[#1A73E8]"
-                              />
-                              <span className="font-mono w-10 text-right">{personaTemp.toFixed(2)}</span>
-                            </div>
-                          </div>
-
                           <div className="flex justify-end gap-2 pt-1">
                             <button
                               type="button"
@@ -746,9 +728,6 @@ export function Composer({
                                       <div className="flex items-center justify-between gap-2">
                                         <span className="text-[0.96875rem] font-medium truncate">
                                           {persona.name}
-                                        </span>
-                                        <span className="text-[0.875rem] font-mono opacity-75 shrink-0">
-                                          T={persona.temperature.toFixed(1)}
                                         </span>
                                       </div>
                                       <p className="text-[0.875rem] opacity-80 leading-snug line-clamp-2 mt-0.5">

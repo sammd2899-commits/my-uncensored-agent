@@ -63,14 +63,29 @@ export const DEFAULT_AGENT_SETTINGS: AgentModeSettings = {
   mode: 'prompt-optimizer',
   executionMode: 'auto-send',
   systemPrompt: DEFAULT_AGENT_SYSTEM_PROMPT,
-  temperature: 0.7,
-  topP: 0.95,
+  temperature: 0.65,
+  topP: 0.9,
   maxTokens: 4096,
-  repeatPenalty: 1.05,
+  repeatPenalty: 1.08,
   enableThinking: false,
   autoSaveMemories: true,
   kaggleTimerEnabled: true,
 };
+
+export function normalizeAgentSettings(
+  raw?: Partial<AgentModeSettings> | null
+): AgentModeSettings {
+  return {
+    ...DEFAULT_AGENT_SETTINGS,
+    ...(raw ?? {}),
+    systemPrompt: resolveAgentSystemPrompt(raw?.systemPrompt),
+    // Always use built-in Qwen 27B tuned sampling defaults so stale saved slider values cannot linger
+    temperature: DEFAULT_AGENT_SETTINGS.temperature,
+    topP: DEFAULT_AGENT_SETTINGS.topP,
+    maxTokens: DEFAULT_AGENT_SETTINGS.maxTokens,
+    repeatPenalty: DEFAULT_AGENT_SETTINGS.repeatPenalty,
+  };
+}
 
 export const FONT_SCALE_MIN = 85;
 export const FONT_SCALE_MAX = 130;
@@ -140,7 +155,7 @@ export const BUILTIN_PERSONAS: PersonaProfile[] = [
     name: 'Default Assistant',
     description: 'Balanced, slightly detailed answers that strictly respect length requests.',
     systemPrompt: DEFAULT_BALANCED_ASSISTANT_PROMPT,
-    temperature: 0.7,
+    temperature: 0.65,
     isBuiltin: true,
   },
   {
@@ -167,7 +182,7 @@ export const BUILTIN_PERSONAS: PersonaProfile[] = [
     description: 'Sharp editorial writer for posts, scripts, hooks, and technical blogs.',
     systemPrompt:
       'You are a skilled technical writer and content strategist. Produce clear, engaging, high-signal copy with strong structure, concrete examples, and zero fluff.',
-    temperature: 0.85,
+    temperature: 0.78,
     isBuiltin: true,
   },
   {
@@ -175,7 +190,7 @@ export const BUILTIN_PERSONAS: PersonaProfile[] = [
     name: 'Machiavelli',
     description: 'Private Supabase-backed persona.',
     systemPrompt: '',
-    temperature: 0.7,
+    temperature: 0.65,
     isBuiltin: true,
   },
 ];
@@ -337,11 +352,7 @@ export function saveActiveChatId(chatId: string | null): void {
 
 export function loadAgentSettings(): AgentModeSettings {
   const stored = safeReadJson<Partial<AgentModeSettings>>(STORAGE_KEYS.AGENT_SETTINGS, {});
-  return {
-    ...DEFAULT_AGENT_SETTINGS,
-    ...stored,
-    systemPrompt: resolveAgentSystemPrompt(stored.systemPrompt),
-  };
+  return normalizeAgentSettings(stored);
 }
 
 export function saveAgentSettings(settings: AgentModeSettings): void {
@@ -728,10 +739,7 @@ export function parseBackupJson(raw: string): { ok: true; data: BackupPayload } 
           Array.isArray(parsed.slashCommands) && parsed.slashCommands.length > 0
             ? parsed.slashCommands
             : undefined,
-        agentSettings: {
-          ...DEFAULT_AGENT_SETTINGS,
-          ...(parsed.agentSettings ?? {}),
-        },
+        agentSettings: normalizeAgentSettings(parsed.agentSettings),
         appearance: {
           ...DEFAULT_APPEARANCE,
           ...(parsed.appearance ?? {}),

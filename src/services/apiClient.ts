@@ -1458,7 +1458,7 @@ export async function streamChatCompletion(
           code: 'EMPTY_RESPONSE',
           message: 'The model finished without returning an answer.',
           hint: finalReasoning
-            ? 'The model used its output budget on reasoning before writing a final answer. Try clicking Retry or raising Max Tokens in Settings.'
+            ? 'The model used its output budget on reasoning before writing a final answer. Try clicking Retry or turning off Thinking Mode in Agent Mode settings.'
             : 'Click Retry to try again or verify your model server is responding properly.',
         });
         return;

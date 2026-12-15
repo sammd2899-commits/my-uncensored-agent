@@ -213,7 +213,6 @@ export interface ToastItem {
 
 export type SettingsTab =
   | 'endpoints'
-  | 'parameters'
   | 'agent'
   | 'personas'
   | 'marketplace'

@@ -6,15 +6,12 @@ import {
   Lock,
   Pencil,
   Plus,
-  RotateCcw,
   ShieldCheck,
-  SlidersHorizontal,
   Sparkles,
   Terminal,
   Trash2,
 } from 'lucide-react';
 import type {
-  AgentModeSettings,
   MemoryItem,
   PersonaProfile,
   SecuritySettings,
@@ -29,200 +26,7 @@ import {
   selectMemoriesForPrompt,
 } from '../utils/memoryUtils';
 
-/* ======================== 1. MODEL PARAMETERS TAB ======================== */
-
-interface ModelParametersPanelProps {
-  agentSettings: AgentModeSettings;
-  onUpdateAgentSettings: (next: AgentModeSettings) => void;
-  onToast: (type: 'success' | 'error' | 'info', message: string) => void;
-}
-
-export function ModelParametersPanel({
-  agentSettings,
-  onUpdateAgentSettings,
-  onToast,
-}: ModelParametersPanelProps) {
-  const handleReset = () => {
-    onUpdateAgentSettings({
-      ...agentSettings,
-      temperature: DEFAULT_AGENT_SETTINGS.temperature,
-      topP: DEFAULT_AGENT_SETTINGS.topP,
-      maxTokens: DEFAULT_AGENT_SETTINGS.maxTokens,
-      repeatPenalty: DEFAULT_AGENT_SETTINGS.repeatPenalty,
-      enableThinking: DEFAULT_AGENT_SETTINGS.enableThinking,
-    });
-    onToast('info', 'Restored default model parameters.');
-  };
-
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
-            <SlidersHorizontal className="w-5 h-5 text-[#4285F4]" />
-            <span>Model Parameters</span>
-          </h3>
-          <p className="text-[0.9375rem] sm:text-[0.96875rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
-            Fine-tune sampling behavior, output token budget, and reasoning mode for your custom endpoints.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={handleReset}
-          className="h-10 px-4 rounded-xl bg-white dark:bg-[#282A2C] hover:bg-[#E9EEF6] dark:hover:bg-[#333537] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3] inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <RotateCcw className="w-4 h-4" />
-          <span>Reset Defaults</span>
-        </button>
-      </div>
-
-      <div className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 p-4 sm:p-6 space-y-6">
-        {/* Temperature */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-[0.9375rem] sm:text-[0.96875rem]">
-            <label htmlFor="param-temp" className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
-              Temperature
-            </label>
-            <span className="font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6]">
-              {agentSettings.temperature.toFixed(2)}
-            </span>
-          </div>
-          <input
-            id="param-temp"
-            type="range"
-            min={0}
-            max={1.5}
-            step={0.05}
-            value={Math.min(1.5, agentSettings.temperature)}
-            onChange={(e) =>
-              onUpdateAgentSettings({ ...agentSettings, temperature: Number(e.target.value) })
-            }
-            className="w-full accent-[#1A73E8] cursor-pointer"
-          />
-          <p className="text-[0.875rem] sm:text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] leading-relaxed">
-            Lower values produce more deterministic answers; higher values increase creativity.
-          </p>
-        </div>
-
-        {/* Top-P */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-[0.9375rem] sm:text-[0.96875rem]">
-            <label htmlFor="param-top-p" className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
-              Top-P (Nucleus Sampling)
-            </label>
-            <span className="font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6]">
-              {agentSettings.topP.toFixed(2)}
-            </span>
-          </div>
-          <input
-            id="param-top-p"
-            type="range"
-            min={0.1}
-            max={1.0}
-            step={0.05}
-            value={agentSettings.topP}
-            onChange={(e) =>
-              onUpdateAgentSettings({ ...agentSettings, topP: Number(e.target.value) })
-            }
-            className="w-full accent-[#1A73E8] cursor-pointer"
-          />
-        </div>
-
-        {/* Repeat Penalty */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-[0.9375rem] sm:text-[0.96875rem]">
-            <label htmlFor="param-repeat" className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
-              Repeat Penalty
-            </label>
-            <span className="font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6]">
-              {agentSettings.repeatPenalty.toFixed(2)}
-            </span>
-          </div>
-          <input
-            id="param-repeat"
-            type="range"
-            min={1.0}
-            max={1.5}
-            step={0.05}
-            value={agentSettings.repeatPenalty}
-            onChange={(e) =>
-              onUpdateAgentSettings({ ...agentSettings, repeatPenalty: Number(e.target.value) })
-            }
-            className="w-full accent-[#1A73E8] cursor-pointer"
-          />
-        </div>
-
-        {/* Max Tokens */}
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between text-[0.9375rem] sm:text-[0.96875rem]">
-            <label htmlFor="param-max-tokens" className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
-              Max Tokens
-            </label>
-            <span className="font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6]">
-              {agentSettings.maxTokens.toLocaleString()}
-            </span>
-          </div>
-          <input
-            type="range"
-            aria-label="Max Tokens slider"
-            min={256}
-            max={8192}
-            step={256}
-            value={Math.min(8192, Math.max(256, agentSettings.maxTokens))}
-            onChange={(e) =>
-              onUpdateAgentSettings({ ...agentSettings, maxTokens: Number(e.target.value) })
-            }
-            className="w-full accent-[#1A73E8] cursor-pointer"
-          />
-          <input
-            id="param-max-tokens"
-            type="number"
-            min={128}
-            max={131072}
-            step={128}
-            value={agentSettings.maxTokens}
-            onChange={(e) =>
-              onUpdateAgentSettings({
-                ...agentSettings,
-                maxTokens: Math.max(128, Number(e.target.value) || DEFAULT_AGENT_SETTINGS.maxTokens),
-              })
-            }
-            className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
-          />
-          <p className="text-[0.875rem] sm:text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] leading-relaxed">
-            Generous default ({DEFAULT_AGENT_SETTINGS.maxTokens}) prevents replies from cutting off prematurely while still obeying explicit length instructions.
-          </p>
-        </div>
-
-        {/* Thinking Mode Toggle */}
-        <label className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-white/80 dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] cursor-pointer">
-          <div className="flex items-center gap-3 min-w-0">
-            <Brain className="w-5 h-5 text-[#9B72CB] shrink-0" />
-            <div>
-              <div className="text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
-                Thinking Mode
-              </div>
-              <div className="text-[0.8125rem] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
-                chat_template_kwargs.enable_thinking: {agentSettings.enableThinking ? 'true' : 'false'}
-              </div>
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={agentSettings.enableThinking}
-            onChange={(e) =>
-              onUpdateAgentSettings({ ...agentSettings, enableThinking: e.target.checked })
-            }
-            aria-label="Toggle Thinking Mode"
-            className="w-5 h-5 accent-[#9B72CB] cursor-pointer shrink-0"
-          />
-        </label>
-      </div>
-    </div>
-  );
-}
-
-/* ======================== 2. MEMORY & CONTEXT TAB ======================== */
+/* ======================== 1. MEMORY & CONTEXT TAB ======================== */
 
 interface MemoryPanelProps {
   memories: MemoryItem[];
@@ -478,7 +282,6 @@ export function PersonasPanel({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
-  const [temperature, setTemperature] = useState(0.7);
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -487,13 +290,12 @@ export function PersonasPanel({
       name: name.trim(),
       description: description.trim() || 'Custom system persona',
       systemPrompt: systemPrompt.trim(),
-      temperature,
+      temperature: DEFAULT_AGENT_SETTINGS.temperature,
       isBuiltin: false,
     });
     setName('');
     setDescription('');
     setSystemPrompt('');
-    setTemperature(0.7);
     setCreating(false);
   };
 
@@ -549,35 +351,20 @@ export function PersonasPanel({
             required
             className="w-full p-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3]"
           />
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6]">
-              <span>Default Temp</span>
-              <input
-                type="range"
-                min={0}
-                max={1.5}
-                step={0.05}
-                value={temperature}
-                onChange={(e) => setTemperature(Number(e.target.value))}
-                className="w-28 accent-[#1A73E8]"
-              />
-              <span className="font-mono tabular-nums">{temperature.toFixed(2)}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setCreating(false)}
-                className="h-10 px-4 rounded-xl text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[0.9375rem] font-medium cursor-pointer"
-              >
-                Save Persona
-              </button>
-            </div>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setCreating(false)}
+              className="h-10 px-4 rounded-xl text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="h-10 px-4 rounded-xl bg-[#1A73E8] hover:bg-[#1765CC] text-white text-[0.9375rem] font-medium cursor-pointer"
+            >
+              Save Persona
+            </button>
           </div>
         </form>
       )}
@@ -604,9 +391,6 @@ export function PersonasPanel({
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
                       {persona.name}
-                    </span>
-                    <span className="text-[0.8125rem] font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6]">
-                      T={persona.temperature.toFixed(2)}
                     </span>
                     {isActive && (
                       <span className="inline-flex items-center gap-1 text-[0.8125rem] font-medium text-[#1A73E8] dark:text-[#8AB4F8]">

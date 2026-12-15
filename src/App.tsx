@@ -59,7 +59,7 @@ import {
   loadToolSettings,
   loadUsageStats,
   mergeWithBuiltinPersonas,
-  resolveAgentSystemPrompt,
+  normalizeAgentSettings,
   saveActiveChatId,
   saveActivePersonaId,
   saveAgentSettings,
@@ -474,10 +474,7 @@ export default function App() {
       setSlashCommands(d.slashCommands && d.slashCommands.length > 0 ? d.slashCommands : BUILTIN_SLASH_COMMANDS);
 
       const resolvedAgentSettings = d.agentSettings
-        ? {
-            ...d.agentSettings,
-            systemPrompt: resolveAgentSystemPrompt(d.agentSettings.systemPrompt),
-          }
+        ? normalizeAgentSettings(d.agentSettings)
         : DEFAULT_AGENT_SETTINGS;
       const resolvedAppearance = d.appearance ?? appearance;
       const resolvedToolSettings = d.toolSettings ?? DEFAULT_TOOL_SETTINGS;
@@ -2542,7 +2539,7 @@ export default function App() {
     if (persona.id === MACHIAVELLI_PERSONA_ID && supabaseEnabled) {
       void handleLoadMachiavelliPrompt();
     }
-    addToast('info', `Persona: ${persona.name} (Temp ${persona.temperature.toFixed(2)})`);
+    addToast('info', `Persona: ${persona.name}`);
   };
 
   const handleCreatePersona = (data: Omit<PersonaProfile, 'id'>) => {
@@ -2728,10 +2725,7 @@ export default function App() {
       setPersonas(mergeWithBuiltinPersonas(data.personas, { preservePrivatePrompt: false }));
     }
     if (data.slashCommands) setSlashCommands(data.slashCommands);
-    setAgentSettings({
-      ...data.agentSettings,
-      systemPrompt: resolveAgentSystemPrompt(data.agentSettings.systemPrompt),
-    });
+    setAgentSettings(normalizeAgentSettings(data.agentSettings));
     setAppearance(data.appearance);
     if (data.toolSettings) setToolSettings(data.toolSettings);
     setActiveChatId(data.chats[0]?.id ?? null);

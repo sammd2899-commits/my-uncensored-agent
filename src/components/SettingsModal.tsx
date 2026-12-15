@@ -16,7 +16,6 @@ import {
   Search,
   Server,
   ShieldCheck,
-  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Store,
@@ -58,7 +57,6 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 import { CustomEndpointsPanel } from './CustomEndpointsPanel';
 import {
   MemoryPanel,
-  ModelParametersPanel,
   PersonasPanel,
   SecurityPanel,
   SlashCommandsPanel,
@@ -141,16 +139,10 @@ const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
         keywords: 'api url ngrok kaggle lm studio vllm provider model key timer',
       },
       {
-        id: 'parameters',
-        label: 'Model Parameters',
-        icon: SlidersHorizontal,
-        keywords: 'temperature top-p max tokens repeat penalty thinking reasoning',
-      },
-      {
         id: 'agent',
         label: 'Agent Mode',
         icon: Wand2,
-        keywords: 'optimizer autonomous loop rewrite preview auto-send instructions',
+        keywords: 'optimizer autonomous loop rewrite preview auto-send instructions thinking reasoning',
       },
       {
         id: 'personas',
@@ -699,14 +691,6 @@ export function SettingsModal({
                   />
                 )}
 
-                {activeTab === 'parameters' && (
-                  <ModelParametersPanel
-                    agentSettings={agentSettings}
-                    onUpdateAgentSettings={onUpdateAgentSettings}
-                    onToast={onToast}
-                  />
-                )}
-
                 {activeTab === 'memory' && (
                   <MemoryPanel
                     memories={memories}
@@ -912,6 +896,30 @@ export function SettingsModal({
                         className="w-full p-4 rounded-2xl bg-[#F0F4F9]/60 dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] leading-relaxed focus:outline-none focus:border-[#4285F4]"
                       />
                     </div>
+
+                    {/* Thinking Mode Toggle */}
+                    <label className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 border border-[#DDE3EA] dark:border-[#333537] cursor-pointer">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Brain className="w-5 h-5 text-[#9B72CB] shrink-0" />
+                        <div>
+                          <div className="text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                            Thinking Mode
+                          </div>
+                          <p className="text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 leading-relaxed">
+                            Let the assistant reason step-by-step before answering. Helpful for harder logic or coding questions.
+                          </p>
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={agentSettings.enableThinking}
+                        onChange={(e) =>
+                          onUpdateAgentSettings({ ...agentSettings, enableThinking: e.target.checked })
+                        }
+                        aria-label="Toggle Thinking Mode"
+                        className="w-5 h-5 accent-[#9B72CB] cursor-pointer shrink-0"
+                      />
+                    </label>
                   </div>
                 )}
 

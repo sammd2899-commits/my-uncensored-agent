@@ -24,12 +24,12 @@ import type {
 } from '../types';
 import { formatGeneratedImageMarker, parseGeneratedImageMarker } from '../utils/imageStore';
 import {
-  DEFAULT_AGENT_SETTINGS,
   DEFAULT_APPEARANCE,
   DEFAULT_LICENSE_STATE,
   DEFAULT_SECURITY_SETTINGS,
   DEFAULT_TOOL_SETTINGS,
   MACHIAVELLI_PERSONA_ID,
+  normalizeAgentSettings,
 } from '../utils/storage';
 import {
   EMPTY_USAGE_STATS,
@@ -1020,7 +1020,7 @@ export async function pullAllFromSupabase(
     const sRow = !settingsRes.error ? settingsRes.data : null;
     const hasRemoteSettings = Boolean(sRow);
     const agentSettings = sRow?.agent_settings
-      ? { ...DEFAULT_AGENT_SETTINGS, ...sRow.agent_settings }
+      ? normalizeAgentSettings(sRow.agent_settings)
       : undefined;
     const appearance = sRow?.appearance
       ? { ...DEFAULT_APPEARANCE, ...sRow.appearance }
