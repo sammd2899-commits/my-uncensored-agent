@@ -40,55 +40,130 @@ interface KaggleByoeWizardModalProps {
   onToast: (type: 'success' | 'error' | 'info', message: string) => void;
 }
 
-const KAGGLE_CELL_SNIPPET = `import os, glob, time, subprocess, urllib.request
+const KAGGLE_CELL_SNIPPET = `import os, glob, time, shutil, subprocess, urllib.request
 from datetime import datetime
 
-# 1. Auto-install pyngrok & fast Hugging Face downloader
+# ==========================================
+# CONFIGURATION
+# ==========================================
+REPO_ID = "nokeepai/Qwen4-35B-A3B-Unbound-GGUF"
+REVISION = "v1.4"
+MODEL_ALIAS = "qwen4-35b-a3b-unbound"
+MODEL_DIR = "/kaggle/model"
+CTX_SIZE = "131072"          # 128K context (lower to "98304" if GPU 0 gets tight on huge images)
+KEEP_ALIVE_MINUTES = 120     # Up to ~720 min max per Kaggle session
+
+FILES_TO_DOWNLOAD = [
+    "Q4_K_M/Qwen4-35B-A3B-Unbound-Q4_K_M-00001-of-00002.gguf",  # 23.23 GB (Main weights + MTP)
+    "Q4_K_M/Qwen4-35B-A3B-Unbound-Q4_K_M-00002-of-00002.gguf",  # 14.08 GB (Engram / PLE CPU table)
+    "mmproj-Q8_0.gguf",                                         # 0.61 GB  (Vision projector)
+]
+
+# 1. Check scratch disk space (~38 GB needed)
+free_gb = shutil.disk_usage("/kaggle").free / (1024 ** 3)
+print(f"[1/6] Free scratch space in /kaggle: {free_gb:.1f} GB", flush=True)
+if free_gb < 40:
+    print("Warning: Less than 40 GB free. Restart/Factory Reset session if download runs out of space.", flush=True)
+
+# 2. Ensure zstd (required for llama.app CUDA extraction) + Python packages
+print("[2/6] Checking system tools & Python packages...", flush=True)
+if shutil.which("zstd") is None:
+    subprocess.run("apt-get update -qq && apt-get install -y -qq zstd", shell=True, check=True)
+
 try:
     from pyngrok import ngrok, conf
+    from huggingface_hub import hf_hub_download
+    import hf_transfer  # noqa: F401
 except ImportError:
-    subprocess.run(["pip", "install", "-q", "--upgrade", "pyngrok", "huggingface_hub", "hf_transfer"], check=True)
+    subprocess.run(
+        ["pip", "install", "-q", "--upgrade", "pyngrok", "huggingface_hub", "hf_transfer"],
+        check=True,
+    )
     from pyngrok import ngrok, conf
+    from huggingface_hub import hf_hub_download
 
 from kaggle_secrets import UserSecretsClient
-from huggingface_hub import hf_hub_download
 
-# 2. Install official llama.cpp (CUDA) & download Qwen 3.8 27B
+# 3. Install latest official llama.cpp (CUDA) if missing
 llama_bin = os.path.expanduser("~/.local/bin/llama")
 if not os.path.exists(llama_bin):
+    print("[3/6] Installing latest official llama.cpp (CUDA)...", flush=True)
     subprocess.run("curl -LsSf https://llama.app/install.sh | sh", shell=True, check=True)
+else:
+    print("[3/6] llama.cpp already installed.", flush=True)
 
-model_dir = "/kaggle/model"
-model_path = f"{model_dir}/Huihui-Qwen3.8-27B-abliterated-Q6_K.gguf"
-if not os.path.exists(model_path):
-    os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
-    os.environ["HF_HOME"] = "/kaggle/hf_cache"
-    os.makedirs(model_dir, exist_ok=True)
-    hf_hub_download(
-        repo_id="huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF",
-        filename="Huihui-Qwen3.8-27B-abliterated-Q6_K.gguf",
-        local_dir=model_dir,
-    )
+# 4. Download Qwen4-35B-A3B-Unbound v1.4 (Q4_K_M split + Vision mmproj)
+print(f"[4/6] Checking/downloading {REPO_ID} ({REVISION})...", flush=True)
+os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
+os.environ["HF_HOME"] = "/kaggle/hf_cache"
+os.makedirs(MODEL_DIR, exist_ok=True)
 
-# 3. Start OpenAI-compatible server on T4 x2 GPU (49K context)
+for rel_path in FILES_TO_DOWNLOAD:
+    local_file = os.path.join(MODEL_DIR, rel_path)
+    if not os.path.exists(local_file):
+        print(f"  -> Downloading {rel_path}...", flush=True)
+        hf_hub_download(
+            repo_id=REPO_ID,
+            revision=REVISION,
+            filename=rel_path,
+            local_dir=MODEL_DIR,
+        )
+    else:
+        print(f"  -> Found existing {rel_path}", flush=True)
+
+main_model_path = os.path.join(MODEL_DIR, FILES_TO_DOWNLOAD[0])
+mmproj_path = os.path.join(MODEL_DIR, FILES_TO_DOWNLOAD[2])
+
+# 5. Stop any old server/tunnel & set CUDA library paths
+subprocess.run(["pkill", "-f", "llama_cpp.server"], check=False)
 subprocess.run(["pkill", "-f", "llama serve"], check=False)
 ngrok.kill()
 time.sleep(2)
 
-lib_dirs = glob.glob("/usr/local/lib/python*/dist-packages/nvidia/*/lib") + glob.glob("/usr/local/cuda*/lib64")
+lib_dirs = (
+    glob.glob("/usr/local/lib/python*/dist-packages/nvidia/*/lib")
+    + glob.glob("/usr/local/cuda*/lib64")
+)
 env = os.environ.copy()
-env["LD_LIBRARY_PATH"] = ":".join([d for d in lib_dirs if os.path.isdir(d)]) + ":" + env.get("LD_LIBRARY_PATH", "")
+env["LD_LIBRARY_PATH"] = (
+    ":".join([d for d in lib_dirs if os.path.isdir(d)])
+    + ":"
+    + env.get("LD_LIBRARY_PATH", "")
+)
 
+# 6. Start llama.cpp server (Dual T4 + CPU PLE offload + MTP speedup + Vision + 128K ctx)
+print(f"[5/6] Loading {MODEL_ALIAS} into Dual T4 GPUs (context={CTX_SIZE}, Vision=ON)...", flush=True)
 log_file = open("/kaggle/server.log", "w")
-proc = subprocess.Popen([
-    llama_bin, "serve", "-m", model_path, "-a", "huihui-qwen3.8-27b",
-    "--host", "0.0.0.0", "--port", "8000", "-ngl", "99", "-ts", "1,1",
-    "-np", "1", "-c", "49152", "-fa", "on", "-ctk", "q4_0", "-ctv", "q4_0",
-    "--jinja", "--reasoning-format", "deepseek",
-    "--chat-template-kwargs", '{"enable_thinking": false}',
-], env=env, stdout=log_file, stderr=subprocess.STDOUT)
+server_cmd = [
+    llama_bin, "serve",
+    "-m", main_model_path,
+    "--mmproj", mmproj_path,
+    "-a", MODEL_ALIAS,
+    "--host", "0.0.0.0",
+    "--port", "8000",
+    "-ngl", "99",
+    "-ts", "14,16",
+    "-np", "1",
+    "-c", CTX_SIZE,
+    "-fa", "on",
+    "-ctk", "q8_0",
+    "-ctv", "q8_0",
+    "--load-mode", "mmap",
+    "--lazy-mode", "on",
+    "-ot", "per_layer_token_embd=CPU",
+    "--spec-type", "draft-mtp",
+    "--spec-draft-n-max", "2",
+    "--jinja",
+    "--reasoning-format", "deepseek",
+    "--reasoning-budget", "5000",
+    "--temp", "0.7",
+    "--top-p", "0.95",
+    "--top-k", "20",
+    "--repeat-penalty", "1.0",
+]
+proc = subprocess.Popen(server_cmd, env=env, stdout=log_file, stderr=subprocess.STDOUT)
 
-for _ in range(90):
+for _ in range(150):
     try:
         with urllib.request.urlopen("http://127.0.0.1:8000/v1/models", timeout=2) as r:
             if r.status == 200:
@@ -96,13 +171,12 @@ for _ in range(90):
     except Exception:
         time.sleep(2)
 
-# 4. Expose public Ngrok HTTPS URL for Lumina
+# Expose public Ngrok HTTPS URL for Lumina
 conf.get_default().auth_token = UserSecretsClient().get_secret("NGROK_AUTHTOKEN")
 public_url = ngrok.connect(8000, "http").public_url.replace("http://", "https://")
-print(f"PASTE THIS INTO LUMINA -> {public_url}/v1", flush=True)
+print(f"[6/6] PASTE THIS INTO LUMINA -> {public_url}/v1", flush=True)
 
-# 5. Keep notebook active for 120 minutes
-for _ in range(120):
+for _ in range(KEEP_ALIVE_MINUTES):
     time.sleep(60)`;
 
 const STEPS = [
@@ -133,7 +207,7 @@ export function KaggleByoeWizardModal({
   // Step 4 embedded endpoint form
   const [ngrokUrl, setNgrokUrl] = useState(primaryEndpoint?.url || '');
   const [modelId, setModelId] = useState(
-    primaryEndpoint?.defaultModel || 'huihui-qwen3.8-27b'
+    primaryEndpoint?.defaultModel || 'qwen4-35b-a3b-unbound'
   );
   const [apiKey, setApiKey] = useState(primaryEndpoint?.apiKey || 'lm-studio');
   const [testing, setTesting] = useState(false);
@@ -149,7 +223,7 @@ export function KaggleByoeWizardModal({
     setCopiedScript(false);
     setCopiedSecret(false);
     setNgrokUrl(primaryEndpoint?.url || '');
-    setModelId(primaryEndpoint?.defaultModel || 'huihui-qwen3.8-27b');
+    setModelId(primaryEndpoint?.defaultModel || 'qwen4-35b-a3b-unbound');
     setApiKey(primaryEndpoint?.apiKey || 'lm-studio');
     setTestResult(null);
   }, [open, primaryEndpoint]);
@@ -256,7 +330,7 @@ export function KaggleByoeWizardModal({
     const updated: CustomEndpoint = {
       ...base,
       url: cleaned,
-      defaultModel: modelId.trim() || 'huihui-qwen3.8-27b',
+      defaultModel: modelId.trim() || 'qwen4-35b-a3b-unbound',
       discoveredModels: discovered,
       apiKey: apiKey.trim() || 'lm-studio',
       useForNewChats: true,
@@ -395,7 +469,7 @@ export function KaggleByoeWizardModal({
                         <strong className="text-[#1F1F1F] dark:text-[#E3E3E3]">
                           30 hours/week of dual NVIDIA T4 x2 GPUs (30 GB VRAM total)
                         </strong>{' '}
-                        at ₹0 cost—plenty to run frontier open-source models like Qwen 3.8 27B
+                        at ₹0 cost—plenty to run frontier open-source models like Qwen4-35B-A3B-Unbound
                         privately with Lumina.
                       </p>
                     </div>
@@ -587,7 +661,7 @@ export function KaggleByoeWizardModal({
                     <div className="rounded-2xl overflow-hidden border border-[#DDE3EA] dark:border-[#333537] bg-[#0D1117]">
                       <div className="px-4 py-2.5 bg-[#161B22] border-b border-[#30363D] flex items-center justify-between gap-2">
                         <span className="text-xs font-mono text-[#8B949E]">
-                          kaggle_lumina_server.py · Qwen 3.8 27B + Ngrok
+                          kaggle_lumina_server.py · Qwen4-35B-A3B + Ngrok
                         </span>
                         <button
                           type="button"
@@ -696,7 +770,7 @@ export function KaggleByoeWizardModal({
                             type="text"
                             value={modelId}
                             onChange={(e) => setModelId(e.target.value)}
-                            placeholder="huihui-qwen3.8-27b"
+                            placeholder="qwen4-35b-a3b-unbound"
                             className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-xs font-mono text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
                           />
                         </div>

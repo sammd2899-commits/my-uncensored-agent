@@ -17,7 +17,7 @@ export interface CustomEndpoint {
   apiMode: ApiMode;
   defaultModel: string;
   discoveredModels: string[];
-  contextLength: string; // "Auto" or numeric string like "49152"
+  contextLength: string; // "Auto" or numeric string like "131072"
   defaultImageSize?: ImageSizeOption;
   apiKey: string;
   useForNewChats: boolean;
@@ -31,6 +31,8 @@ export interface CustomEndpoint {
 export type AgentExecutionMode = 'auto-send' | 'preview-edit';
 export type AgentModeType = 'prompt-optimizer' | 'autonomous-loop';
 
+export type ThinkingMode = 'off' | 'low' | 'high';
+
 export interface AgentModeSettings {
   enabled: boolean;
   mode: AgentModeType;
@@ -41,9 +43,13 @@ export interface AgentModeSettings {
   maxTokens: number;
   repeatPenalty: number;
   enableThinking: boolean;
+  thinkingMode?: ThinkingMode;
+  manualTemperature?: number;
+  manualTopP?: number;
   autoSaveMemories: boolean;
   kaggleTimerEnabled: boolean;
   primaryQwenDeleted?: boolean;
+  defaultImageDeleted?: boolean;
 }
 
 export type ThemeMode = 'dark' | 'light';
@@ -86,7 +92,14 @@ export interface FileAttachment {
   size: number;
   content: string;
   truncated?: boolean;
+  isImage?: boolean;
 }
+
+export type VisionContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+export type WireMessageContent = string | VisionContentPart[];
 
 export interface MemoryItem {
   id: string;

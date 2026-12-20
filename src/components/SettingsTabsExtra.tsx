@@ -70,11 +70,11 @@ export function MemoryPanel({
       <div>
         <h3 className="text-lg sm:text-xl font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
           <Brain className="w-5 h-5 text-[#9B72CB]" />
-          <span>Self-Learn & Distilled Memory (27B Ready)</span>
+          <span>Self-Learn &amp; Distilled Memory</span>
         </h3>
         <p className="text-[0.9375rem] sm:text-[0.96875rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1 leading-relaxed">
           Automatically learns all memory types, merges duplicates, and injects only the sharpest{' '}
-          {MEMORY_PROMPT_LIMITS.MAX_ITEMS_PER_PROMPT} items (~{MEMORY_PROMPT_LIMITS.MAX_TOKENS_PER_PROMPT} tokens max) so your 27B model stays fast and focused.
+          {MEMORY_PROMPT_LIMITS.MAX_ITEMS_PER_PROMPT} items (~{MEMORY_PROMPT_LIMITS.MAX_TOKENS_PER_PROMPT} tokens max) so your model stays fast and focused.
         </p>
       </div>
 
@@ -129,7 +129,7 @@ export function MemoryPanel({
               setDraft('');
             }
           }}
-          placeholder="Add a fact, rule, or preference (e.g. Runs Qwen 27B on Kaggle T4 GPUs, keep answers concise...)"
+          placeholder="Add a fact, rule, or preference (e.g. Runs Qwen4 35B on Kaggle T4 GPUs, keep answers concise...)"
           aria-label="New memory fact or preference"
           className="w-full min-h-[88px] px-4 py-3 rounded-xl bg-white dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[1rem] leading-6 text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/70 dark:placeholder:text-[#9AA0A6]/60 resize-y focus:outline-none focus:border-[#4285F4]"
         />

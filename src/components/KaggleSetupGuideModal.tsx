@@ -21,91 +21,148 @@ interface KaggleSetupGuideModalProps {
   onClose: () => void;
 }
 
-const KAGGLE_SETUP_SCRIPT = `import os, glob, time, subprocess, urllib.request
+const KAGGLE_SETUP_SCRIPT = `import os, glob, time, shutil, subprocess, urllib.request
 from datetime import datetime
 
-# 1. Auto-install pyngrok & download tools if missing
+# ==========================================
+# CONFIGURATION
+# ==========================================
+REPO_ID = "nokeepai/Qwen4-35B-A3B-Unbound-GGUF"
+REVISION = "v1.4"
+MODEL_ALIAS = "qwen4-35b-a3b-unbound"
+MODEL_DIR = "/kaggle/model"
+CTX_SIZE = "131072"          # 128K context (lower to "98304" if GPU 0 gets tight on huge images)
+KEEP_ALIVE_MINUTES = 120     # Up to ~720 min max per Kaggle session
+
+FILES_TO_DOWNLOAD = [
+    "Q4_K_M/Qwen4-35B-A3B-Unbound-Q4_K_M-00001-of-00002.gguf",  # 23.23 GB (Main weights + MTP)
+    "Q4_K_M/Qwen4-35B-A3B-Unbound-Q4_K_M-00002-of-00002.gguf",  # 14.08 GB (Engram / PLE CPU table)
+    "mmproj-Q8_0.gguf",                                         # 0.61 GB  (Vision projector)
+]
+
+# 1. Check scratch disk space (~38 GB needed)
+free_gb = shutil.disk_usage("/kaggle").free / (1024 ** 3)
+print(f"[1/6] Free scratch space in /kaggle: {free_gb:.1f} GB", flush=True)
+if free_gb < 40:
+    print("Warning: Less than 40 GB free. Restart/Factory Reset session if download runs out of space.", flush=True)
+
+# 2. Ensure zstd (required for llama.app CUDA extraction) + Python packages
+print("[2/6] Checking system tools & Python packages...", flush=True)
+if shutil.which("zstd") is None:
+    subprocess.run("apt-get update -qq && apt-get install -y -qq zstd", shell=True, check=True)
+
 try:
     from pyngrok import ngrok, conf
+    from huggingface_hub import hf_hub_download
+    import hf_transfer  # noqa: F401
 except ImportError:
-    subprocess.run(["pip", "install", "-q", "--upgrade", "pyngrok", "huggingface_hub", "hf_transfer"], check=True)
+    subprocess.run(
+        ["pip", "install", "-q", "--upgrade", "pyngrok", "huggingface_hub", "hf_transfer"],
+        check=True,
+    )
     from pyngrok import ngrok, conf
+    from huggingface_hub import hf_hub_download
 
 from kaggle_secrets import UserSecretsClient
-from huggingface_hub import hf_hub_download
 
-# 2. Auto-install official llama.cpp (CUDA) if missing
+# 3. Install latest official llama.cpp (CUDA) if missing
 llama_bin = os.path.expanduser("~/.local/bin/llama")
 if not os.path.exists(llama_bin):
-    print("Installing official llama.cpp (CUDA)...")
+    print("[3/6] Installing latest official llama.cpp (CUDA)...", flush=True)
     subprocess.run("curl -LsSf https://llama.app/install.sh | sh", shell=True, check=True)
+else:
+    print("[3/6] llama.cpp already installed.", flush=True)
 
-# 3. Auto-download model if missing
-model_dir = "/kaggle/model"
-model_path = f"{model_dir}/Huihui-Qwen3.8-27B-abliterated-Q6_K.gguf"
-if not os.path.exists(model_path):
-    print("Downloading Huihui-Qwen3.8-27B-abliterated-Q6_K.gguf (~22.4 GB)...")
-    os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
-    os.environ["HF_HOME"] = "/kaggle/hf_cache"
-    os.makedirs(model_dir, exist_ok=True)
-    hf_hub_download(
-        repo_id="huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF",
-        filename="Huihui-Qwen3.8-27B-abliterated-Q6_K.gguf",
-        local_dir=model_dir,
-    )
+# 4. Download Qwen4-35B-A3B-Unbound v1.4 (Q4_K_M split + Vision mmproj)
+print(f"[4/6] Checking/downloading {REPO_ID} ({REVISION})...", flush=True)
+os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
+os.environ["HF_HOME"] = "/kaggle/hf_cache"
+os.makedirs(MODEL_DIR, exist_ok=True)
 
-# 4. Stop any old server & ngrok
+for rel_path in FILES_TO_DOWNLOAD:
+    local_file = os.path.join(MODEL_DIR, rel_path)
+    if not os.path.exists(local_file):
+        print(f"  -> Downloading {rel_path}...", flush=True)
+        hf_hub_download(
+            repo_id=REPO_ID,
+            revision=REVISION,
+            filename=rel_path,
+            local_dir=MODEL_DIR,
+        )
+    else:
+        print(f"  -> Found existing {rel_path}", flush=True)
+
+main_model_path = os.path.join(MODEL_DIR, FILES_TO_DOWNLOAD[0])
+mmproj_path = os.path.join(MODEL_DIR, FILES_TO_DOWNLOAD[2])
+
+# 5. Stop any old server/tunnel & set CUDA library paths
 subprocess.run(["pkill", "-f", "llama_cpp.server"], check=False)
 subprocess.run(["pkill", "-f", "llama serve"], check=False)
 ngrok.kill()
 time.sleep(2)
 
-# 5. Ensure CUDA libraries are visible
-lib_dirs = glob.glob("/usr/local/lib/python*/dist-packages/nvidia/*/lib") + glob.glob("/usr/local/cuda*/lib64")
+lib_dirs = (
+    glob.glob("/usr/local/lib/python*/dist-packages/nvidia/*/lib")
+    + glob.glob("/usr/local/cuda*/lib64")
+)
 env = os.environ.copy()
-env["LD_LIBRARY_PATH"] = ":".join([d for d in lib_dirs if os.path.isdir(d)]) + ":" + env.get("LD_LIBRARY_PATH", "")
+env["LD_LIBRARY_PATH"] = (
+    ":".join([d for d in lib_dirs if os.path.isdir(d)])
+    + ":"
+    + env.get("LD_LIBRARY_PATH", "")
+)
 
-# 6. Start official llama.cpp server with 49K full single-slot context + Q4_0 KV cache
+# 6. Start llama.cpp server (Dual T4 + CPU PLE offload + MTP speedup + Vision + 128K ctx)
+print(f"[5/6] Loading {MODEL_ALIAS} into Dual T4 GPUs (context={CTX_SIZE}, Vision=ON)...", flush=True)
 log_file = open("/kaggle/server.log", "w")
 server_cmd = [
     llama_bin, "serve",
-    "-m", model_path,
-    "-a", "huihui-qwen3.8-27b",
+    "-m", main_model_path,
+    "--mmproj", mmproj_path,
+    "-a", MODEL_ALIAS,
     "--host", "0.0.0.0",
     "--port", "8000",
     "-ngl", "99",
-    "-ts", "1,1",
+    "-ts", "14,16",
     "-np", "1",
-    "-c", "49152",
+    "-c", CTX_SIZE,
     "-fa", "on",
-    "-ctk", "q4_0",
-    "-ctv", "q4_0",
+    "-ctk", "q8_0",
+    "-ctv", "q8_0",
+    "--load-mode", "mmap",
+    "--lazy-mode", "on",
+    "-ot", "per_layer_token_embd=CPU",
+    "--spec-type", "draft-mtp",
+    "--spec-draft-n-max", "2",
     "--jinja",
     "--reasoning-format", "deepseek",
-    "--chat-template-kwargs", '{"enable_thinking": false}',
+    "--reasoning-budget", "5000",
+    "--temp", "0.7",
+    "--top-p", "0.95",
+    "--top-k", "20",
+    "--repeat-penalty", "1.0",
 ]
 proc = subprocess.Popen(server_cmd, env=env, stdout=log_file, stderr=subprocess.STDOUT)
 
-# 7. Wait for model to load
-print("Loading model into both T4 GPUs with 49K context (~1-2 minutes)...")
+# 7. Wait for model & vision projector to load
 ready = False
-for _ in range(90):
+for _ in range(150):
     if proc.poll() is not None:
-        print("Server exited early! Last 30 lines of /kaggle/server.log:")
-        print("\\n".join(open("/kaggle/server.log").read().splitlines()[-30:]))
+        print("Server exited early! Last 30 lines of /kaggle/server.log:", flush=True)
+        print("\\n".join(open("/kaggle/server.log").read().splitlines()[-30:]), flush=True)
         raise RuntimeError("llama serve failed to start.")
     try:
         with urllib.request.urlopen("http://127.0.0.1:8000/v1/models", timeout=2) as resp:
             if resp.status == 200:
-                print("Local server ready! Models:", resp.read().decode())
+                print("[5/6] Local server ready!", flush=True)
                 ready = True
                 break
     except Exception:
         time.sleep(2)
 
 if not ready:
-    print("Timed out waiting for server. Last 30 lines of /kaggle/server.log:")
-    print("\\n".join(open("/kaggle/server.log").read().splitlines()[-30:]))
+    print("Timed out waiting for server. Last 30 lines of /kaggle/server.log:", flush=True)
+    print("\\n".join(open("/kaggle/server.log").read().splitlines()[-30:]), flush=True)
     raise TimeoutError("Server did not respond in time.")
 
 # 8. Open Ngrok tunnel
@@ -114,18 +171,16 @@ conf.get_default().auth_token = ngrok_token
 tunnel = ngrok.connect(8000, "http")
 public_url = tunnel.public_url.replace("http://", "https://")
 
-print("\\n" + "=" * 50, flush=True)
-print("NEW HERMES / WEBSITE SETTINGS:", flush=True)
+print("\\n" + "=" * 54, flush=True)
+print("[6/6] LUMINA CONNECTION DETAILS:", flush=True)
 print(f"Base URL : {public_url}/v1", flush=True)
-print("Model ID : huihui-qwen3.8-27b", flush=True)
+print(f"Model ID : {MODEL_ALIAS}", flush=True)
 print("API Key  : lm-studio", flush=True)
-print("Context  : 49152 (Website) | 65536 (Hermes)", flush=True)
-print("=" * 50, flush=True)
+print(f"Context  : {CTX_SIZE} (Vision + Thinking Ready)", flush=True)
+print("=" * 54, flush=True)
 
-# 9. Keep Kaggle session active for 2 hours (120 minutes) without touching server or URL
-KEEP_ALIVE_MINUTES = 120
-print(f"\\nKeep-alive active for {KEEP_ALIVE_MINUTES} minutes. (Click Stop ■ anytime to end early.)", flush=True)
-
+# 9. Keep Kaggle session active
+print(f"\\nKeep-alive active for {KEEP_ALIVE_MINUTES} minutes. (Click Stop anytime to end early.)", flush=True)
 try:
     for minute in range(1, KEEP_ALIVE_MINUTES + 1):
         time.sleep(60)
@@ -140,9 +195,9 @@ try:
                 status = f"Check error: {e}"
             remaining = KEEP_ALIVE_MINUTES - minute
             print(f"[{datetime.now().strftime('%H:%M:%S')}] Server: {status} | {remaining} min left", flush=True)
-    print("\\n2-hour keep-alive finished. Server is still up until Kaggle's idle timeout.", flush=True)
+    print("\\nKeep-alive finished. Server remains active until Kaggle's idle timeout.", flush=True)
 except KeyboardInterrupt:
-    print("\\nKeep-alive stopped manually. (Server & Ngrok URL are still running until you stop the Kaggle session.)", flush=True)`;
+    print("\\nKeep-alive stopped manually.", flush=True)`;
 
 const KAGGLE_IMAGE_SETUP_SCRIPT = `import os, io, gc, time, base64, subprocess, threading, urllib.request
 from datetime import datetime
@@ -398,12 +453,12 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     className="text-base sm:text-lg font-semibold text-[#E3E3E3] leading-snug text-balance"
                   >
                     {activeTab === 'chat'
-                      ? 'Kaggle Free-Tier Setup Guide (Qwen 27B)'
+                      ? 'Kaggle Free-Tier Setup Guide (Qwen4 35B)'
                       : 'Kaggle Free-Tier Setup Guide (Qwen-Image 2.1)'}
                   </h2>
                   <p className="text-xs text-[#9AA0A6] mt-0.5">
                     {activeTab === 'chat'
-                      ? 'Run Qwen3.8-27B free on dual T4 GPUs and connect via Ngrok in 4 steps.'
+                      ? 'Run Qwen4-35B-A3B-Unbound (128K context + Vision) free on dual T4 GPUs via Ngrok.'
                       : 'Deploy Qwen-Image-2.1-Turbo free on dual T4 GPUs and connect via Ngrok in 4 steps.'}
                   </p>
                 </div>
@@ -436,7 +491,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     }`}
                   >
                     <MessageSquare className="w-3.5 h-3.5 shrink-0 text-[#8AB4F8]" aria-hidden="true" />
-                    <span className="truncate">Chat (Qwen 3.8 27B)</span>
+                    <span className="truncate">Chat (Qwen4 35B)</span>
                   </button>
                   <button
                     type="button"
@@ -483,15 +538,41 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
               {activeTab === 'chat' ? (
                 <>
 
-              {/* Step 1: Create & Configure Notebook on Kaggle */}
-              <section className="rounded-2xl border border-[#333537] bg-[#1E1F20] p-4 sm:p-5 space-y-3.5">
+              {/* Step 1: Get your Ngrok token */}
+              <section className="rounded-2xl border border-[#333537] bg-[#1E1F20] p-4 sm:p-5 space-y-2.5">
                 <div className="flex items-start gap-3">
                   <span className="w-7 h-7 rounded-lg bg-[#4285F4]/15 border border-[#4285F4]/35 text-[#8AB4F8] text-xs font-semibold tabular-nums flex items-center justify-center shrink-0 mt-0.5">
                     1
                   </span>
                   <div className="min-w-0 space-y-1">
                     <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
-                      Create &amp; Configure Notebook on Kaggle
+                      Get your Ngrok token
+                    </h3>
+                    <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
+                      Open{' '}
+                      <a
+                        href="https://dashboard.ngrok.com/get-started/your-authtoken"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#8AB4F8] hover:underline font-mono"
+                      >
+                        dashboard.ngrok.com
+                      </a>{' '}
+                      → <strong className="text-[#E3E3E3] font-medium">Your Authtoken</strong> → copy it.
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              {/* Step 2: Create a Kaggle Notebook */}
+              <section className="rounded-2xl border border-[#333537] bg-[#1E1F20] p-4 sm:p-5 space-y-2.5">
+                <div className="flex items-start gap-3">
+                  <span className="w-7 h-7 rounded-lg bg-[#4285F4]/15 border border-[#4285F4]/35 text-[#8AB4F8] text-xs font-semibold tabular-nums flex items-center justify-center shrink-0 mt-0.5">
+                    2
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
+                      Create a Kaggle Notebook
                     </h3>
                     <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
                       Sign in to{' '}
@@ -503,8 +584,27 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                       >
                         Kaggle
                       </a>{' '}
-                      and click <strong className="text-[#E3E3E3] font-medium">Create → New Notebook</strong>.
-                      Then open the right-hand <strong className="text-[#E3E3E3] font-medium">Notebook Options</strong> panel and set these exact options:
+                      and click <strong className="text-[#E3E3E3] font-medium">Create → New Notebook</strong> (requires a phone-verified Kaggle account).
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              {/* Step 3: Configure Session Options (right sidebar) */}
+              <section className="rounded-2xl border border-[#333537] bg-[#1E1F20] p-4 sm:p-5 space-y-3.5">
+                <div className="flex items-start gap-3">
+                  <span className="w-7 h-7 rounded-lg bg-[#4285F4]/15 border border-[#4285F4]/35 text-[#8AB4F8] text-xs font-semibold tabular-nums flex items-center justify-center shrink-0 mt-0.5">
+                    3
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
+                      Configure Session Options (right sidebar)
+                    </h3>
+                    <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
+                      Set <strong className="text-[#E3E3E3] font-medium">Accelerator:</strong> <code className="font-mono text-[#E3E3E3]">GPU T4 x2</code>,{' '}
+                      <strong className="text-[#E3E3E3] font-medium">Internet:</strong> <code className="font-mono text-[#E3E3E3]">ON</code>, and{' '}
+                      <strong className="text-[#E3E3E3] font-medium">Persistence:</strong> <code className="font-mono text-[#E3E3E3]">OFF</code>{' '}
+                      <em className="text-[#9AA0A6]">(important: keeps the ~38 GB model in scratch space instead of <code className="font-mono">/kaggle/working</code>)</em>.
                     </p>
                   </div>
                 </div>
@@ -527,7 +627,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#4285F4]/10 border border-[#4285F4]/40 px-3 py-2">
                       <div>
                         <div className="text-xs font-medium text-[#E3E3E3]">Accelerator</div>
-                        <div className="text-[0.6875rem] text-[#9AA0A6]">Required for 22.4 GB model</div>
+                        <div className="text-[0.6875rem] text-[#9AA0A6]">Required for ~38 GB model + Vision</div>
                       </div>
                       <div className="inline-flex items-center gap-2 rounded-md bg-[#1E1F20] border border-[#4285F4]/50 px-2.5 py-1 text-xs font-mono text-[#8AB4F8]">
                         <span>GPU T4 x2</span>
@@ -565,45 +665,25 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     {/* Persistence Row */}
                     <div className="flex items-center justify-between gap-2 rounded-lg bg-[#1E1F20]/40 border border-[#333537]/70 px-3 py-2">
                       <div className="text-xs font-medium text-[#9AA0A6]">Persistence</div>
-                      <span className="text-xs font-mono text-[#9AA0A6]">Off</span>
+                      <span className="text-xs font-mono text-[#9AA0A6]">OFF</span>
                     </div>
                   </div>
                 </div>
-
-                {/* Phone Verification Note */}
-                <div className="flex items-start gap-2 rounded-xl bg-[#131314] border border-[#333537] px-3 py-2.5 text-xs text-[#9AA0A6]">
-                  <Info className="w-3.5 h-3.5 text-[#8AB4F8] shrink-0 mt-0.5" aria-hidden="true" />
-                  <span>
-                    Your Kaggle account must be phone-verified to unlock{' '}
-                    <strong className="text-[#E3E3E3] font-medium">GPU T4 x2</strong> and{' '}
-                    <strong className="text-[#E3E3E3] font-medium">Internet</strong>.
-                  </span>
-                </div>
               </section>
 
-              {/* Step 2: Add Your Ngrok Token (One-Time Secret) */}
+              {/* Step 4: Add Ngrok Secret */}
               <section className="rounded-2xl border border-[#333537] bg-[#1E1F20] p-4 sm:p-5 space-y-3.5">
                 <div className="flex items-start gap-3">
                   <span className="w-7 h-7 rounded-lg bg-[#4285F4]/15 border border-[#4285F4]/35 text-[#8AB4F8] text-xs font-semibold tabular-nums flex items-center justify-center shrink-0 mt-0.5">
-                    2
+                    4
                   </span>
                   <div className="min-w-0 space-y-1">
                     <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
-                      Add Your Ngrok Token (One-Time Secret)
+                      Add Ngrok Secret
                     </h3>
                     <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
-                      In Kaggle&apos;s top menu bar, click{' '}
-                      <strong className="text-[#E3E3E3] font-medium">Add-ons → Secrets → Add Secret</strong>.
-                      Paste your token from{' '}
-                      <a
-                        href="https://dashboard.ngrok.com/get-started/your-authtoken"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[#8AB4F8] hover:underline"
-                      >
-                        Ngrok Authtoken
-                      </a>
-                      , save it, and check the box beside it to attach it to the notebook.
+                      Top menu → <strong className="text-[#E3E3E3] font-medium">Add-ons → Secrets → Add a new secret</strong> with Label{' '}
+                      <code className="font-mono text-[#E3E3E3]">NGROK_AUTHTOKEN</code> and your token as Value, then check the box to attach it.
                     </p>
                   </div>
                 </div>
@@ -618,7 +698,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     <span aria-hidden="true">›</span>
                     <span className="text-[#E3E3E3] font-medium">Secrets</span>
                     <span aria-hidden="true">›</span>
-                    <span className="text-[#8AB4F8]">Add Secret</span>
+                    <span className="text-[#8AB4F8]">Add a new secret</span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -674,20 +754,20 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                 </div>
               </section>
 
-              {/* Step 3: Paste & Run the Single All-in-One Script */}
+              {/* Step 5: Paste & Run Script */}
               <section className="rounded-2xl border border-[#333537] bg-[#1E1F20] p-4 sm:p-5 space-y-3.5">
                 <div className="flex items-start gap-3">
                   <span className="w-7 h-7 rounded-lg bg-[#4285F4]/15 border border-[#4285F4]/35 text-[#8AB4F8] text-xs font-semibold tabular-nums flex items-center justify-center shrink-0 mt-0.5">
-                    3
+                    5
                   </span>
                   <div className="min-w-0 space-y-1">
                     <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
-                      Paste &amp; Run the Single All-in-One Script
+                      Paste &amp; Run Script
                     </h3>
                     <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
-                      Create <strong className="text-[#E3E3E3] font-medium">ONE code cell</strong>, paste this script,
-                      and click <strong className="text-[#E3E3E3] font-medium inline-flex items-center gap-1">Run <Play className="w-3 h-3 fill-current inline" aria-hidden="true" /></strong>.
-                      It automatically installs <code className="font-mono text-[#E3E3E3]">llama.cpp</code>, downloads the 22.4 GB Qwen3.8-27B model, starts both T4 GPUs, opens Ngrok, and stays awake for 2 hours.
+                      Paste the script below into <strong className="text-[#E3E3E3] font-medium">Cell 1</strong> and click{' '}
+                      <strong className="text-[#E3E3E3] font-medium inline-flex items-center gap-1">Run <Play className="w-3 h-3 fill-current inline" aria-hidden="true" /></strong>.
+                      First run takes ~4–7 minutes to download the model and vision files.
                     </p>
                   </div>
                 </div>
@@ -697,7 +777,7 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                   <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[#333537] bg-[#1A1B1C]">
                     <div className="inline-flex items-center gap-2 text-xs text-[#9AA0A6]">
                       <Terminal className="w-3.5 h-3.5 text-[#8AB4F8]" aria-hidden="true" />
-                      <span className="font-mono">kaggle_qwen_27b.py</span>
+                      <span className="font-mono">kaggle_qwen4_35b.py</span>
                     </div>
                     <button
                       type="button"
@@ -727,21 +807,18 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                 </div>
               </section>
 
-              {/* Step 4: Paste URL, Model ID, API Key, then Test & Save */}
+              {/* Step 6: Connect Lumina */}
               <section className="rounded-2xl border border-[#333537] bg-[#1E1F20] p-4 sm:p-5 space-y-3.5">
                 <div className="flex items-start gap-3">
                   <span className="w-7 h-7 rounded-lg bg-[#4285F4]/15 border border-[#4285F4]/35 text-[#8AB4F8] text-xs font-semibold tabular-nums flex items-center justify-center shrink-0 mt-0.5">
-                    4
+                    6
                   </span>
                   <div className="min-w-0 space-y-1">
                     <h3 className="text-sm sm:text-[0.9375rem] font-semibold text-[#E3E3E3]">
-                      Paste Your Details, Test &amp; Save
+                      Connect Lumina
                     </h3>
                     <p className="text-xs sm:text-[0.8125rem] text-[#9AA0A6] leading-relaxed">
-                      Wait ~1–2 minutes for Kaggle to print your connection block, then close this guide,
-                      enter the values below (API Mode <code className="font-mono text-[#E3E3E3]">Chat Completions</code>, URL, Model ID, Context <code className="font-mono text-[#E3E3E3]">49152</code>, and API Key) into the Custom Endpoints form, and click{' '}
-                      <strong className="text-[#E3E3E3] font-medium">Test</strong> followed by{' '}
-                      <strong className="text-[#E3E3E3] font-medium">Save</strong>.
+                      Copy the printed <strong className="text-[#E3E3E3] font-medium">Base URL</strong> (<code className="font-mono text-[#E3E3E3]">https://.../v1</code>) and paste it into Lumina&apos;s Base URL field—Model ID (<code className="font-mono text-[#E3E3E3]">qwen4-35b-a3b-unbound</code>) and API Key (<code className="font-mono text-[#E3E3E3]">lm-studio</code>) are already pre-filled.
                     </p>
                   </div>
                 </div>
@@ -794,13 +871,13 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                     <div className="min-w-0">
                       <div className="text-[0.6875rem] text-[#9AA0A6]">Model ID</div>
                       <div className="text-xs font-mono text-[#E3E3E3] truncate mt-0.5">
-                        huihui-qwen3.8-27b
+                        qwen4-35b-a3b-unbound
                       </div>
                     </div>
                     <button
                       type="button"
-                      onClick={() => handleCopy('modelId', 'huihui-qwen3.8-27b')}
-                      aria-label="Copy Model ID huihui-qwen3.8-27b"
+                      onClick={() => handleCopy('modelId', 'qwen4-35b-a3b-unbound')}
+                      aria-label="Copy Model ID qwen4-35b-a3b-unbound"
                       className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
                     >
                       {copiedKey === 'modelId' ? (
@@ -822,13 +899,13 @@ export function KaggleSetupGuideModal({ open, onClose }: KaggleSetupGuideModalPr
                       <div className="min-w-0">
                         <div className="text-[0.6875rem] text-[#9AA0A6]">Context</div>
                         <div className="text-xs font-mono text-[#E3E3E3] truncate mt-0.5">
-                          49152
+                          131072
                         </div>
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleCopy('contextLength', '49152')}
-                        aria-label="Copy Context 49152"
+                        onClick={() => handleCopy('contextLength', '131072')}
+                        aria-label="Copy Context 131072"
                         className="h-8 px-2.5 rounded-lg bg-[#282A2C] hover:bg-[#333537] border border-[#333537] text-[0.6875rem] font-medium text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] transition-colors cursor-pointer"
                       >
                         {copiedKey === 'contextLength' ? (

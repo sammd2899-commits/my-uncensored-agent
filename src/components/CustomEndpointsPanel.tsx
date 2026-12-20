@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardPaste,
   Eye,
   EyeOff,
@@ -15,6 +17,7 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Settings,
   Timer,
   Trash2,
   X,
@@ -22,7 +25,14 @@ import {
 } from 'lucide-react';
 import type { ApiMode, CustomEndpoint, EndpointStatus, ImageSizeOption } from '../types';
 import { normalizeEndpointUrl, slugifyProviderId } from '../utils/endpointUtils';
-import { isPrimaryQwenEndpoint, PRIMARY_QWEN_PROVIDER_ID } from '../utils/storage';
+import {
+  DEFAULT_IMAGE_PROVIDER_ID,
+  formatPresetSubtitle,
+  isBuiltinPresetEndpoint,
+  isDefaultImageEndpoint,
+  isPrimaryQwenEndpoint,
+  PRIMARY_QWEN_PROVIDER_ID,
+} from '../utils/storage';
 import { testEndpointConnection } from '../services/apiClient';
 import { KaggleSetupGuideModal } from './KaggleSetupGuideModal';
 
@@ -112,7 +122,7 @@ interface CustomEndpointsPanelProps {
   onResetKaggleTimer: () => void;
   onSaveEndpoint: (endpoint: CustomEndpoint) => void;
   onDeleteEndpoint: (endpointId: string) => void;
-  onRestoreDefaultQwen: () => void;
+  onRestoreDefaultModels: () => void;
   onSelectEndpoint: (endpointId: string) => void;
   onToast: (type: 'success' | 'error' | 'info', message: string) => void;
 }
@@ -131,7 +141,7 @@ export function CustomEndpointsPanel({
   onResetKaggleTimer,
   onSaveEndpoint,
   onDeleteEndpoint,
-  onRestoreDefaultQwen,
+  onRestoreDefaultModels,
   onSelectEndpoint,
   onToast,
 }: CustomEndpointsPanelProps) {
@@ -141,6 +151,7 @@ export function CustomEndpointsPanel({
   const [form, setForm] = useState<EndpointFormState>(() =>
     initialEp ? formFromEndpoint(initialEp) : createBlankForm()
   );
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testBanner, setTestBanner] = useState<{
@@ -159,6 +170,9 @@ export function CustomEndpointsPanel({
   const pendingSelectPrimaryRef = useRef(false);
 
   const hasPrimaryQwen = endpoints.some((ep) => isPrimaryQwenEndpoint(ep));
+  const hasDefaultImage = endpoints.some((ep) => isDefaultImageEndpoint(ep));
+  const hasAllDefaultModels = hasPrimaryQwen && hasDefaultImage;
+  const isEditingPreset = Boolean(form.id) && isBuiltinPresetEndpoint(form);
 
   useEffect(() => {
     if (!deleteConfirm) return;
@@ -183,10 +197,13 @@ export function CustomEndpointsPanel({
   // Sync if selected endpoint was deleted externally, or when primary endpoint is restored
   useEffect(() => {
     if (pendingSelectPrimaryRef.current) {
-      const primary = endpoints.find((ep) => isPrimaryQwenEndpoint(ep));
-      if (primary) {
+      const target =
+        endpoints.find((ep) => isPrimaryQwenEndpoint(ep)) ??
+        endpoints.find((ep) => isDefaultImageEndpoint(ep));
+      if (target) {
         pendingSelectPrimaryRef.current = false;
-        setForm(formFromEndpoint(primary));
+        setForm(formFromEndpoint(target));
+        setAdvancedOpen(false);
         setTestBanner(null);
         setFormError(null);
         return;
@@ -195,12 +212,14 @@ export function CustomEndpointsPanel({
     if (form.id && !endpoints.some((ep) => ep.id === form.id)) {
       const next = endpoints[0];
       setForm(next ? formFromEndpoint(next) : createBlankForm());
+      setAdvancedOpen(false);
       setTestBanner(null);
     }
   }, [endpoints, form.id]);
 
   const handleSelectForEdit = (ep: CustomEndpoint, focusUrl = false) => {
     setForm(formFromEndpoint(ep));
+    setAdvancedOpen(false);
     setTestBanner(null);
     setFormError(null);
     if (focusUrl) {
@@ -213,6 +232,7 @@ export function CustomEndpointsPanel({
 
   const handleAddNew = () => {
     setForm(createBlankForm());
+    setAdvancedOpen(true);
     setTestBanner(null);
     setFormError(null);
   };
@@ -322,13 +342,19 @@ export function CustomEndpointsPanel({
       return;
     }
 
-    // Never let "+ Add Endpoint" accidentally overwrite the Primary Kaggle Qwen 27B providerId
-    if (
-      !form.id &&
-      providerId === PRIMARY_QWEN_PROVIDER_ID &&
-      endpoints.some((ep) => isPrimaryQwenEndpoint(ep))
-    ) {
-      providerId = `${PRIMARY_QWEN_PROVIDER_ID}-${Math.random().toString(36).slice(2, 6)}`;
+    // Never let "+ Add Endpoint" accidentally overwrite built-in preset providerIds
+    if (!form.id) {
+      if (
+        providerId === PRIMARY_QWEN_PROVIDER_ID &&
+        endpoints.some((ep) => isPrimaryQwenEndpoint(ep))
+      ) {
+        providerId = `${PRIMARY_QWEN_PROVIDER_ID}-${Math.random().toString(36).slice(2, 6)}`;
+      } else if (
+        providerId === DEFAULT_IMAGE_PROVIDER_ID &&
+        endpoints.some((ep) => isDefaultImageEndpoint(ep))
+      ) {
+        providerId = `${DEFAULT_IMAGE_PROVIDER_ID}-${Math.random().toString(36).slice(2, 6)}`;
+      }
     }
 
     const endpointId = form.id || `ep-${providerId || Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -434,6 +460,7 @@ export function CustomEndpointsPanel({
               const isSelected = form.id === ep.id;
               const isActive = ep.id === activeEndpointId;
               const isPrimary = isPrimaryQwenEndpoint(ep);
+              const isPreset = isBuiltinPresetEndpoint(ep);
 
               return (
                 <div
@@ -458,6 +485,11 @@ export function CustomEndpointsPanel({
                       {isPrimary && (
                         <span className="px-2 py-0.5 rounded-md text-[0.75rem] font-medium bg-[#4285F4]/12 text-[#1A73E8] dark:text-[#8AB4F8] border border-[#4285F4]/25 shrink-0">
                           Primary
+                        </span>
+                      )}
+                      {!isPrimary && isPreset && (
+                        <span className="px-2 py-0.5 rounded-md text-[0.75rem] font-medium bg-purple-500/12 text-purple-700 dark:text-purple-300 border border-purple-500/25 shrink-0">
+                          Preset
                         </span>
                       )}
                       <span className="text-[0.8125rem] text-[#5F6368] dark:text-[#9AA0A6] shrink-0">
@@ -508,11 +540,11 @@ export function CustomEndpointsPanel({
                       </button>
                     )}
 
-                    {(isPrimary || endpoints.length > 1) && (
+                    {(isPreset || endpoints.length > 1) && (
                       <button
                         type="button"
                         onClick={() => {
-                          if (isPrimary) {
+                          if (isPreset) {
                             setDeleteConfirm({ endpoint: ep, step: 1 });
                           } else {
                             onDeleteEndpoint(ep.id);
@@ -532,72 +564,34 @@ export function CustomEndpointsPanel({
         </div>
       )}
 
-      {/* Hermes-Style Endpoint Editor Form */}
+      {/* Minimal 1-Box Card for Built-In Presets, Full Form for "+ Add Endpoint" & Custom Endpoints */}
       <form
         onSubmit={handleSave}
         className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/40 dark:bg-[#1E1F20]/70 p-4 sm:p-5 space-y-4"
       >
-        <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#DDE3EA] dark:border-[#333537]/80">
-          <h4 className="text-base sm:text-[1.0625rem] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
-            {form.id ? `Edit Endpoint: ${form.name || 'Untitled'}` : 'New Custom Endpoint'}
-          </h4>
-          {form.id && (
-            <span className="text-[0.8125rem] font-mono text-[#5F6368] dark:text-[#9AA0A6]">
+        <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#DDE3EA] dark:border-[#333537]/80">
+          <div className="min-w-0">
+            <h4 className="text-base sm:text-[1.0625rem] font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
+              {isEditingPreset
+                ? form.name || 'Preset Endpoint'
+                : form.id
+                  ? `Edit Endpoint: ${form.name || 'Untitled'}`
+                  : 'New Custom Endpoint'}
+            </h4>
+            {isEditingPreset && (
+              <p className="text-[0.875rem] font-mono text-[#5F6368] dark:text-[#9AA0A6] mt-0.5 truncate">
+                {formatPresetSubtitle(form)}
+              </p>
+            )}
+          </div>
+          {form.id && !isEditingPreset && (
+            <span className="text-[0.8125rem] font-mono text-[#5F6368] dark:text-[#9AA0A6] shrink-0">
               {form.providerId}
             </span>
           )}
         </div>
 
-        {/* Row 1: Name + Provider ID */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label
-              htmlFor="ep-name"
-              className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
-            >
-              Name
-            </label>
-            <input
-              id="ep-name"
-              type="text"
-              value={form.name}
-              onChange={(e) => handleNameChange(e.target.value)}
-              placeholder="Kaggle Qwen 27B"
-              className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="ep-provider-id"
-              className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
-            >
-              Provider ID
-            </label>
-            <input
-              id="ep-provider-id"
-              type="text"
-              value={form.providerId}
-              onChange={(e) =>
-                setForm((prev) => ({
-                  ...prev,
-                  providerId: e.target.value,
-                  providerIdTouched: true,
-                }))
-              }
-              onBlur={() =>
-                setForm((prev) => ({
-                  ...prev,
-                  providerId: slugifyProviderId(prev.providerId || prev.name),
-                }))
-              }
-              placeholder="kaggle-qwen-27b"
-              className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
-            />
-          </div>
-        </div>
-
-        {/* Row 2: Endpoint URL + 1-Click Paste */}
+        {/* Endpoint URL + 1-Click Paste (Always Visible Primary Input) */}
         <div>
           <label
             htmlFor="ep-url"
@@ -640,185 +634,259 @@ export function CustomEndpointsPanel({
           </div>
         </div>
 
-        {/* Row 3: API Mode Segmented Selector */}
-        <div>
-          <span className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5">
-            API Mode
-          </span>
-          <div
-            role="radiogroup"
-            aria-label="API Mode"
-            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1 p-1 rounded-xl bg-[#E9EEF6] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537]"
-          >
-            {API_MODES.map((mode) => {
-              const active = form.apiMode === mode.value;
-              return (
-                <button
-                  key={mode.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => setForm((prev) => ({ ...prev, apiMode: mode.value }))}
-                  className={`h-10 px-2.5 rounded-lg text-[0.875rem] sm:text-[0.9375rem] font-medium transition-all whitespace-nowrap truncate cursor-pointer ${
-                    active
-                      ? 'bg-white dark:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3] shadow-sm border border-[#DDE3EA] dark:border-[#444746]'
-                      : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
-                  }`}
-                >
-                  {mode.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Row 4: Default Model + Context (Text) or Default Image Size (Image Generation) */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="sm:col-span-2">
-            <label
-              htmlFor="ep-default-model"
-              className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
-            >
-              Default Model
-            </label>
-            <div className="flex gap-2">
-              <input
-                id="ep-default-model"
-                type="text"
-                value={form.defaultModel}
-                onChange={(e) => setForm((prev) => ({ ...prev, defaultModel: e.target.value }))}
-                placeholder={form.apiMode === 'image-generation' ? 'qwen-image' : 'huihui-qwen3.8-27b'}
-                className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
-              />
-              {availableModels.length > 0 && (
-                <select
-                  aria-label="Select discovered model"
-                  value={availableModels.includes(form.defaultModel) ? form.defaultModel : ''}
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      setForm((prev) => ({ ...prev, defaultModel: e.target.value }));
-                    }
-                  }}
-                  className="h-11 max-w-[160px] px-3 rounded-xl bg-white dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[0.875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4] cursor-pointer"
-                >
-                  <option value="">Models ({availableModels.length})</option>
-                  {availableModels.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-          </div>
-
-          {form.apiMode === 'image-generation' ? (
-            <div>
-              <label
-                htmlFor="ep-image-size"
-                className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
-              >
-                Default Image Size
-              </label>
-              <select
-                id="ep-image-size"
-                value={form.defaultImageSize}
-                onChange={(e) =>
-                  setForm((prev) => ({
-                    ...prev,
-                    defaultImageSize: e.target.value as ImageSizeOption,
-                  }))
-                }
-                className="w-full h-11 px-3 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4] cursor-pointer"
-              >
-                {IMAGE_SIZE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div>
-              <label
-                htmlFor="ep-context"
-                className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
-              >
-                Context
-              </label>
-              <input
-                id="ep-context"
-                type="text"
-                value={form.contextLength}
-                onChange={(e) => setForm((prev) => ({ ...prev, contextLength: e.target.value }))}
-                placeholder="Auto or 49152"
-                className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Row 5: API Key with show/hide eye icon */}
-        <div>
-          <label
-            htmlFor="ep-api-key"
-            className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
-          >
-            API Key
-          </label>
-          <div className="relative">
-            <input
-              id="ep-api-key"
-              type={showApiKey ? 'text' : 'password'}
-              value={form.apiKey}
-              onChange={(e) => setForm((prev) => ({ ...prev, apiKey: e.target.value }))}
-              placeholder="Optional (e.g., lm-studio)"
-              autoComplete="off"
-              className="w-full h-11 pl-3.5 pr-11 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
-            />
+        {/* Collapsible Advanced Settings Toggle for Built-In Presets */}
+        {isEditingPreset && (
+          <div>
             <button
               type="button"
-              onClick={() => setShowApiKey((prev) => !prev)}
-              aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg flex items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] cursor-pointer"
+              onClick={() => setAdvancedOpen((prev) => !prev)}
+              aria-expanded={advancedOpen}
+              className="inline-flex items-center gap-1.5 text-[0.875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] transition-colors cursor-pointer"
             >
-              {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              <Settings className="w-4 h-4" />
+              <span>Advanced Settings</span>
+              {advancedOpen ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
             </button>
           </div>
-        </div>
+        )}
 
-        {/* Row 6: Checkboxes */}
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 pt-1">
-          <label className="inline-flex items-center gap-2.5 text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.useForNewChats}
-              onChange={(e) => setForm((prev) => ({ ...prev, useForNewChats: e.target.checked }))}
-              className="w-4.5 h-4.5 rounded accent-[#1A73E8] cursor-pointer"
-            />
-            <span>Use for new chats</span>
-          </label>
+        {/* Full Fields (Always visible for custom/new endpoints, collapsible for presets) */}
+        {(!isEditingPreset || advancedOpen) && (
+          <div className={isEditingPreset ? 'space-y-4 pt-3 border-t border-[#DDE3EA] dark:border-[#333537]/70' : 'space-y-4'}>
+            {/* Row 1: Name + Provider ID */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="ep-name"
+                  className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+                >
+                  Name
+                </label>
+                <input
+                  id="ep-name"
+                  type="text"
+                  value={form.name}
+                  onChange={(e) => handleNameChange(e.target.value)}
+                  placeholder="Qwen4 35B Unbound"
+                  className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
+                />
+              </div>
 
-          <label className="inline-flex items-center gap-2.5 text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.discoverModels}
-              onChange={(e) => setForm((prev) => ({ ...prev, discoverModels: e.target.checked }))}
-              className="w-4.5 h-4.5 rounded accent-[#1A73E8] cursor-pointer"
-            />
-            <span>Discover models</span>
-          </label>
+              <div>
+                <label
+                  htmlFor="ep-provider-id"
+                  className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+                >
+                  Provider ID
+                </label>
+                <input
+                  id="ep-provider-id"
+                  type="text"
+                  value={form.providerId}
+                  onChange={(e) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      providerId: e.target.value,
+                      providerIdTouched: true,
+                    }))
+                  }
+                  onBlur={() =>
+                    setForm((prev) => ({
+                      ...prev,
+                      providerId: slugifyProviderId(prev.providerId || prev.name),
+                    }))
+                  }
+                  placeholder="kaggle-qwen4-35b"
+                  className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
+                />
+              </div>
+            </div>
 
-          <label className="inline-flex items-center gap-2.5 text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.isFallback}
-              onChange={(e) => setForm((prev) => ({ ...prev, isFallback: e.target.checked }))}
-              className="w-4.5 h-4.5 rounded accent-amber-500 cursor-pointer"
-            />
-            <span>Use as Backup / Fallback</span>
-          </label>
-        </div>
+            {/* Row 3: API Mode Segmented Selector */}
+            <div>
+              <span className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5">
+                API Mode
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="API Mode"
+                className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1 p-1 rounded-xl bg-[#E9EEF6] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537]"
+              >
+                {API_MODES.map((mode) => {
+                  const active = form.apiMode === mode.value;
+                  return (
+                    <button
+                      key={mode.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setForm((prev) => ({ ...prev, apiMode: mode.value }))}
+                      className={`h-10 px-2.5 rounded-lg text-[0.875rem] sm:text-[0.9375rem] font-medium transition-all whitespace-nowrap truncate cursor-pointer ${
+                        active
+                          ? 'bg-white dark:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3] shadow-sm border border-[#DDE3EA] dark:border-[#444746]'
+                          : 'text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Row 4: Default Model + Context (Text) or Default Image Size (Image Generation) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="ep-default-model"
+                  className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+                >
+                  Default Model
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="ep-default-model"
+                    type="text"
+                    value={form.defaultModel}
+                    onChange={(e) => setForm((prev) => ({ ...prev, defaultModel: e.target.value }))}
+                    placeholder={form.apiMode === 'image-generation' ? 'qwen-image-2.1-turbo' : 'qwen4-35b-a3b-unbound'}
+                    className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
+                  />
+                  {availableModels.length > 0 && (
+                    <select
+                      aria-label="Select discovered model"
+                      value={availableModels.includes(form.defaultModel) ? form.defaultModel : ''}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          setForm((prev) => ({ ...prev, defaultModel: e.target.value }));
+                        }
+                      }}
+                      className="h-11 max-w-[160px] px-3 rounded-xl bg-white dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[0.875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4] cursor-pointer"
+                    >
+                      <option value="">Models ({availableModels.length})</option>
+                      {availableModels.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+
+              {form.apiMode === 'image-generation' ? (
+                <div>
+                  <label
+                    htmlFor="ep-image-size"
+                    className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+                  >
+                    Default Image Size
+                  </label>
+                  <select
+                    id="ep-image-size"
+                    value={form.defaultImageSize}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        defaultImageSize: e.target.value as ImageSizeOption,
+                      }))
+                    }
+                    className="w-full h-11 px-3 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4] cursor-pointer"
+                  >
+                    {IMAGE_SIZE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="ep-context"
+                    className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+                  >
+                    Context
+                  </label>
+                  <input
+                    id="ep-context"
+                    type="text"
+                    value={form.contextLength}
+                    onChange={(e) => setForm((prev) => ({ ...prev, contextLength: e.target.value }))}
+                    placeholder="Auto or 131072"
+                    className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Row 5: API Key with show/hide eye icon */}
+            <div>
+              <label
+                htmlFor="ep-api-key"
+                className="block text-[0.9375rem] sm:text-[0.96875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] mb-1.5"
+              >
+                API Key
+              </label>
+              <div className="relative">
+                <input
+                  id="ep-api-key"
+                  type={showApiKey ? 'text' : 'password'}
+                  value={form.apiKey}
+                  onChange={(e) => setForm((prev) => ({ ...prev, apiKey: e.target.value }))}
+                  placeholder="Optional (e.g., lm-studio)"
+                  autoComplete="off"
+                  className="w-full h-11 pl-3.5 pr-11 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowApiKey((prev) => !prev)}
+                  aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg flex items-center justify-center text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] cursor-pointer"
+                >
+                  {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {/* Row 6: Checkboxes */}
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 pt-1">
+              <label className="inline-flex items-center gap-2.5 text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.useForNewChats}
+                  onChange={(e) => setForm((prev) => ({ ...prev, useForNewChats: e.target.checked }))}
+                  className="w-4.5 h-4.5 rounded accent-[#1A73E8] cursor-pointer"
+                />
+                <span>Use for new chats</span>
+              </label>
+
+              <label className="inline-flex items-center gap-2.5 text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.discoverModels}
+                  onChange={(e) => setForm((prev) => ({ ...prev, discoverModels: e.target.checked }))}
+                  className="w-4.5 h-4.5 rounded accent-[#1A73E8] cursor-pointer"
+                />
+                <span>Discover models</span>
+              </label>
+
+              <label className="inline-flex items-center gap-2.5 text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.isFallback}
+                  onChange={(e) => setForm((prev) => ({ ...prev, isFallback: e.target.checked }))}
+                  className="w-4.5 h-4.5 rounded accent-amber-500 cursor-pointer"
+                />
+                <span>Use as Backup / Fallback</span>
+              </label>
+            </div>
+          </div>
+        )}
 
         {/* Inline Validation or Test Result Feedback */}
         {formError && (
@@ -852,7 +920,7 @@ export function CustomEndpointsPanel({
           </div>
         )}
 
-        {/* Row 7: Setup Guide, Test & Save Action Buttons */}
+        {/* Action Buttons: Setup Guide, Test & Save URL */}
         <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-[#DDE3EA] dark:border-[#333537]/80">
           <button
             type="button"
@@ -884,7 +952,7 @@ export function CustomEndpointsPanel({
             {licenseUnlocked ? (
               <>
                 <Save className="w-4 h-4" />
-                <span>Save</span>
+                <span>{isEditingPreset ? 'Save URL' : 'Save'}</span>
               </>
             ) : (
               <>
@@ -973,32 +1041,34 @@ export function CustomEndpointsPanel({
           </div>
         );
       })()}
-      {/* Restore Default Qwen 27B Footer Action */}
+      {/* Restore Default Models Footer Action */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <span className="text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6]">
-          {hasPrimaryQwen
-            ? 'Primary starter endpoint (Kaggle Qwen 27B) is active in your list.'
-            : 'Deleted the primary Qwen 27B endpoint? Restore it anytime in one click.'}
+          {hasAllDefaultModels
+            ? 'Built-in presets (Qwen4 35B Unbound & Qwen-Image 2.1 Turbo) are active.'
+            : 'Deleted a built-in model preset? Restore default models anytime in one click.'}
         </span>
         <button
           type="button"
           onClick={() => {
-            const existingPrimary = endpoints.find((ep) => isPrimaryQwenEndpoint(ep));
-            if (existingPrimary) {
-              handleSelectForEdit(existingPrimary, false);
-            } else {
+            if (!hasAllDefaultModels) {
               pendingSelectPrimaryRef.current = true;
+            } else {
+              const existingPrimary = endpoints.find((ep) => isPrimaryQwenEndpoint(ep));
+              if (existingPrimary) {
+                handleSelectForEdit(existingPrimary, false);
+              }
             }
-            onRestoreDefaultQwen();
+            onRestoreDefaultModels();
           }}
           className="h-9 px-3.5 rounded-xl bg-transparent hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[0.875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5 text-[#4285F4]" />
-          <span>Restore Default Qwen 27B</span>
+          <span>Restore Default Models</span>
         </button>
       </div>
 
-      {/* 2-Step Delete Confirmation Modal for Primary Kaggle Qwen 27B */}
+      {/* 2-Step Delete Confirmation Modal for Built-In Preset Endpoints */}
       {deleteConfirm &&
         typeof document !== 'undefined' &&
         createPortal(
@@ -1030,13 +1100,13 @@ export function CustomEndpointsPanel({
                       className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]"
                     >
                       {deleteConfirm.step === 1
-                        ? 'Delete Primary Endpoint (Kaggle Qwen 27B)?'
+                        ? `Delete ${isPrimaryQwenEndpoint(deleteConfirm.endpoint) ? 'Primary' : 'Preset'} Endpoint (${deleteConfirm.endpoint.name})?`
                         : 'Are you 100% sure?'}
                     </h3>
                     <p className="text-[0.9375rem] text-[#5F6368] dark:text-[#9AA0A6] mt-1.5 leading-relaxed">
                       {deleteConfirm.step === 1
                         ? 'You usually only need to update its Ngrok URL.'
-                        : 'This will remove your primary Qwen 3.8 27B configuration.'}
+                        : `This will remove your built-in ${deleteConfirm.endpoint.defaultModel || deleteConfirm.endpoint.name} configuration. You can restore it anytime.`}
                     </p>
                   </div>
                 </div>

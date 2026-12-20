@@ -233,15 +233,28 @@ export function MessageItem({
           <div className="group flex flex-col items-end max-w-[88%] sm:max-w-[78%]">
             {message.attachments && message.attachments.length > 0 && (
               <div className="flex flex-wrap justify-end gap-1.5 mb-1.5">
-                {message.attachments.map((att) => (
-                  <span
-                    key={att.id}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F0F4F9] dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[0.6875rem] font-mono text-[#5F6368] dark:text-[#9AA0A6]"
-                  >
-                    <FileText className="w-3 h-3 text-[#4285F4]" />
-                    <span className="truncate max-w-[160px]">{att.name}</span>
-                  </span>
-                ))}
+                {message.attachments.map((att) =>
+                  att.isImage || att.type.startsWith('image/') ? (
+                    <div
+                      key={att.id}
+                      className="overflow-hidden rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9] dark:bg-[#1E1F20]"
+                    >
+                      <img
+                        src={att.content}
+                        alt={att.name}
+                        className="max-w-[220px] max-h-[180px] object-cover block"
+                      />
+                    </div>
+                  ) : (
+                    <span
+                      key={att.id}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F0F4F9] dark:bg-[#1E1F20] border border-[#DDE3EA] dark:border-[#333537] text-[0.6875rem] font-mono text-[#5F6368] dark:text-[#9AA0A6]"
+                    >
+                      <FileText className="w-3 h-3 text-[#4285F4]" />
+                      <span className="truncate max-w-[160px]">{att.name}</span>
+                    </span>
+                  )
+                )}
               </div>
             )}
             <div className="px-4 sm:px-5 py-3 rounded-3xl rounded-tr-lg bg-[#E9EEF6] dark:bg-[#282A2C] text-[#1F1F1F] dark:text-[#E3E3E3] text-[0.96875rem] sm:text-[1rem] leading-7 whitespace-pre-wrap break-words">
@@ -436,19 +449,19 @@ export function MessageItem({
           </div>
         )}
 
-        {/* Collapsible Thinking Process Accordion (<think> or reasoning_content) */}
-        {Boolean(message.reasoning) && (
+        {/* Collapsible Thought Process Accordion (<think> or reasoning_content) */}
+        {Boolean(message.reasoning && message.reasoning.trim()) && (
           <div className="rounded-2xl border border-[#DDE3EA] dark:border-[#333537] bg-[#F0F4F9]/60 dark:bg-[#1E1F20]/80 overflow-hidden">
             <button
               type="button"
               onClick={() => setThinkingOpen((prev) => !prev)}
               aria-expanded={thinkingOpen}
-              className="w-full flex items-center justify-between gap-2 px-3.5 py-2 text-left text-xs hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]/80 transition-colors cursor-pointer"
+              className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]/80 transition-colors cursor-pointer"
             >
-              <span className="inline-flex items-center gap-2 text-[#5F6368] dark:text-[#9AA0A6]">
-                <Brain className="w-3.5 h-3.5 text-[#4285F4]" />
-                <span className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
-                  {message.isThinking && isStreaming ? 'Thinking process…' : 'Thinking process'}
+              <span className="inline-flex items-center gap-1.5 text-[#5F6368] dark:text-[#9AA0A6]">
+                <Brain className="w-3.5 h-3.5 text-[#5F6368] dark:text-[#9AA0A6]" />
+                <span className="font-medium">
+                  {message.isThinking && isStreaming ? 'Thought process…' : 'Thought process'}
                 </span>
               </span>
               <ChevronDown

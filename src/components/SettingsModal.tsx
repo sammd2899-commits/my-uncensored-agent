@@ -94,7 +94,7 @@ interface SettingsModalProps {
   onUpdateLicense: (updater: (prev: LicenseState) => LicenseState) => void;
   onSaveEndpoint: (endpoint: CustomEndpoint) => void;
   onDeleteEndpoint: (endpointId: string) => void;
-  onRestoreDefaultQwen: () => void;
+  onRestoreDefaultModels: () => void;
   onSelectEndpoint: (endpointId: string) => void;
   onResetKaggleTimer: () => void;
   onUpdateAgentSettings: (next: AgentModeSettings) => void;
@@ -246,7 +246,7 @@ export function SettingsModal({
   onUpdateLicense,
   onSaveEndpoint,
   onDeleteEndpoint,
-  onRestoreDefaultQwen,
+  onRestoreDefaultModels,
   onSelectEndpoint,
   onResetKaggleTimer,
   onUpdateAgentSettings,
@@ -685,7 +685,7 @@ export function SettingsModal({
                     onResetKaggleTimer={onResetKaggleTimer}
                     onSaveEndpoint={onSaveEndpoint}
                     onDeleteEndpoint={onDeleteEndpoint}
-                    onRestoreDefaultQwen={onRestoreDefaultQwen}
+                    onRestoreDefaultModels={onRestoreDefaultModels}
                     onSelectEndpoint={onSelectEndpoint}
                     onToast={onToast}
                   />
@@ -912,10 +912,15 @@ export function SettingsModal({
                       </div>
                       <input
                         type="checkbox"
-                        checked={agentSettings.enableThinking}
-                        onChange={(e) =>
-                          onUpdateAgentSettings({ ...agentSettings, enableThinking: e.target.checked })
-                        }
+                        checked={(agentSettings.thinkingMode ?? 'low') !== 'off'}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          onUpdateAgentSettings({
+                            ...agentSettings,
+                            enableThinking: enabled,
+                            thinkingMode: enabled ? 'low' : 'off',
+                          });
+                        }}
                         aria-label="Toggle Thinking Mode"
                         className="w-5 h-5 accent-[#9B72CB] cursor-pointer shrink-0"
                       />

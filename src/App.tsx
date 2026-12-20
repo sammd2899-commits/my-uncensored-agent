@@ -34,13 +34,20 @@ import {
   DEFAULT_AGENT_SETTINGS,
   DEFAULT_LICENSE_STATE,
   DEFAULT_SECURITY_SETTINGS,
+  DEFAULT_THINKING_MODE,
   DEFAULT_TOOL_SETTINGS,
   MACHIAVELLI_PERSONA_ID,
+  THINKING_MODE_CONFIGS,
   clearLocalUserData,
   createDefaultEndpoints,
+  createDefaultImageEndpoint,
   createPrimaryQwenEndpoint,
-  ensurePrimaryQwenEndpoint,
+  cycleThinkingMode,
+  ensureDefaultEndpoints,
+  isBuiltinPresetEndpoint,
+  isDefaultImageEndpoint,
   isPrimaryQwenEndpoint,
+  isValidThinkingMode,
   loadActiveChatId,
   loadActivePersonaId,
   loadAgentSettings,
@@ -59,7 +66,10 @@ import {
   loadToolSettings,
   loadUsageStats,
   mergeWithBuiltinPersonas,
+  migrateChats,
+  migrateEndpoints,
   normalizeAgentSettings,
+  resolveChatSampling,
   saveActiveChatId,
   saveActivePersonaId,
   saveAgentSettings,
@@ -420,7 +430,7 @@ export default function App() {
 
       if (!res.ok) {
         // Initialize safe defaults so a brand-new user can still use Lumina cleanly
-        const fallbackEndpoints = ensurePrimaryQwenEndpoint([], false);
+        const fallbackEndpoints = ensureDefaultEndpoints([], {});
         setEndpoints(fallbackEndpoints);
         setSelectedEndpointId(fallbackEndpoints[0]?.id ?? '');
         setSelectedModelId(fallbackEndpoints[0]?.defaultModel ?? '');
@@ -443,8 +453,17 @@ export default function App() {
 
       const d = res.data;
       const primaryDeleted = Boolean(d.agentSettings?.primaryQwenDeleted);
-      const ensuredEndpoints = ensurePrimaryQwenEndpoint(d.endpoints ?? [], primaryDeleted);
+      const imageDeleted = Boolean(d.agentSettings?.defaultImageDeleted);
+      const rawEnsuredEndpoints = ensureDefaultEndpoints(d.endpoints ?? [], {
+        primaryQwenDeleted: primaryDeleted,
+        defaultImageDeleted: imageDeleted,
+      });
+      const epMigration = migrateEndpoints(rawEnsuredEndpoints);
+      const ensuredEndpoints = epMigration.endpoints;
       setEndpoints(ensuredEndpoints);
+      if (epMigration.changed) {
+        void pushEndpointsToSupabase(supabaseConfig, authUser.id, ensuredEndpoints).catch(() => {});
+      }
       const preferred =
         ensuredEndpoints.find((e) => e.useForNewChats) ?? ensuredEndpoints[0];
       if (preferred) {
@@ -464,7 +483,8 @@ export default function App() {
         setFolders(BUILTIN_FOLDERS);
       }
 
-      setChats(d.chats ?? []);
+      const chatMigration = migrateChats(d.chats ?? []);
+      setChats(chatMigration.chats);
       setActiveChatId(null);
       setMemories(d.memories ?? []);
       setPersonas(
@@ -907,10 +927,12 @@ export default function App() {
   const handleDeleteEndpoint = (endpointId: string) => {
     const target = endpoints.find((ep) => ep.id === endpointId);
     const deletingPrimary = isPrimaryQwenEndpoint(target);
-    if (!deletingPrimary && endpoints.length <= 1) return;
+    const deletingDefaultImage = isDefaultImageEndpoint(target);
+    const deletingPreset = isBuiltinPresetEndpoint(target);
+    if (!deletingPreset && endpoints.length <= 1) return;
 
     setEndpoints((prev) => {
-      if (!deletingPrimary && prev.length <= 1) return prev;
+      if (!deletingPreset && prev.length <= 1) return prev;
       const next = prev.filter((ep) => ep.id !== endpointId);
       if (endpointId === selectedEndpointId) {
         if (next[0]) {
@@ -927,8 +949,12 @@ export default function App() {
       return next;
     });
 
-    if (deletingPrimary) {
-      const nextAgentSettings = { ...agentSettings, primaryQwenDeleted: true };
+    if (deletingPrimary || deletingDefaultImage) {
+      const nextAgentSettings = {
+        ...agentSettings,
+        ...(deletingPrimary ? { primaryQwenDeleted: true } : {}),
+        ...(deletingDefaultImage ? { defaultImageDeleted: true } : {}),
+      };
       setAgentSettings(nextAgentSettings);
       if (supabaseEnabled && authUser?.id) {
         void pushUserSettingsToSupabase(supabaseConfig, authUser.id, {
@@ -940,12 +966,21 @@ export default function App() {
         }).catch(() => {});
       }
     }
-    addToast('info', deletingPrimary ? 'Primary endpoint (Kaggle Qwen 27B) removed.' : 'Endpoint removed.');
+    addToast(
+      'info',
+      deletingPreset && target
+        ? `Removed default preset (${target.name}).`
+        : 'Endpoint removed.'
+    );
   };
 
-  const handleRestoreDefaultQwen = () => {
-    if (agentSettings.primaryQwenDeleted) {
-      const nextAgentSettings = { ...agentSettings, primaryQwenDeleted: false };
+  const handleRestoreDefaultModels = () => {
+    if (agentSettings.primaryQwenDeleted || agentSettings.defaultImageDeleted) {
+      const nextAgentSettings = {
+        ...agentSettings,
+        primaryQwenDeleted: false,
+        defaultImageDeleted: false,
+      };
       setAgentSettings(nextAgentSettings);
       if (supabaseEnabled && authUser?.id) {
         void pushUserSettingsToSupabase(supabaseConfig, authUser.id, {
@@ -958,29 +993,59 @@ export default function App() {
       }
     }
 
-    const existing = endpoints.find((ep) => isPrimaryQwenEndpoint(ep));
-    if (existing) {
-      setSelectedEndpointId(existing.id);
-      if (existing.defaultModel) setSelectedModelId(existing.defaultModel);
-      addToast('info', 'Kaggle Qwen 27B is already in your endpoints.');
+    const hasPrimary = endpoints.some((ep) => isPrimaryQwenEndpoint(ep));
+    const hasImage = endpoints.some((ep) => isDefaultImageEndpoint(ep));
+
+    if (hasPrimary && hasImage) {
+      const primary = endpoints.find((ep) => isPrimaryQwenEndpoint(ep));
+      if (primary) {
+        setSelectedEndpointId(primary.id);
+        if (primary.defaultModel) setSelectedModelId(primary.defaultModel);
+      }
+      addToast('info', 'All default models are already in your endpoints.');
       return;
     }
 
     const hasOtherDefault = endpoints.some((ep) => ep.useForNewChats);
-    const restored = createPrimaryQwenEndpoint(!hasOtherDefault);
+    const restoredNames: string[] = [];
+    const primaryToRestore = !hasPrimary ? createPrimaryQwenEndpoint(!hasOtherDefault) : null;
+    const imageToRestore = !hasImage ? createDefaultImageEndpoint(false) : null;
+    if (primaryToRestore) restoredNames.push(primaryToRestore.name);
+    if (imageToRestore) restoredNames.push(imageToRestore.name);
+
+    const nextSelected = primaryToRestore ?? imageToRestore;
+
     setEndpoints((prev) => {
-      if (prev.some((ep) => isPrimaryQwenEndpoint(ep))) return prev;
-      const next = [restored, ...prev];
+      let next = [...prev];
+      if (primaryToRestore && !next.some((ep) => isPrimaryQwenEndpoint(ep))) {
+        next = [primaryToRestore, ...next];
+      }
+      if (imageToRestore && !next.some((ep) => isDefaultImageEndpoint(ep))) {
+        const primaryIdx = next.findIndex((ep) => isPrimaryQwenEndpoint(ep));
+        if (primaryIdx >= 0) {
+          next = [
+            ...next.slice(0, primaryIdx + 1),
+            imageToRestore,
+            ...next.slice(primaryIdx + 1),
+          ];
+        } else {
+          next = [...next, imageToRestore];
+        }
+      }
       if (supabaseEnabled && authUser?.id) {
         void pushEndpointsToSupabase(supabaseConfig, authUser.id, next).catch(() => {});
       }
       return next;
     });
-    if (!selectedEndpointId || !hasOtherDefault) {
-      setSelectedEndpointId(restored.id);
-      setSelectedModelId(restored.defaultModel);
+
+    if ((!selectedEndpointId || !hasOtherDefault) && nextSelected) {
+      setSelectedEndpointId(nextSelected.id);
+      setSelectedModelId(nextSelected.defaultModel);
     }
-    addToast('success', 'Restored default Kaggle Qwen 27B endpoint.');
+    addToast(
+      'success',
+      `Restored ${restoredNames.length > 0 ? restoredNames.join(' & ') : 'default models'}.`
+    );
   };
 
   const markEndpointStatus = useCallback(
@@ -1057,12 +1122,12 @@ export default function App() {
         if (!options?.silent) {
           addToast(
             'success',
-            `Refined ${reconciled.beforeEnabledCount} → ${reconciled.afterEnabledCount} essential memories for your 27B model.`
+            `Refined ${reconciled.beforeEnabledCount} → ${reconciled.afterEnabledCount} essential memories for your model.`
           );
         } else if (reconciled.deletedIds.length > 0) {
           addToast(
             'info',
-            `Refined & compressed memories (${reconciled.beforeEnabledCount} → ${reconciled.afterEnabledCount}) for 27B efficiency.`
+            `Refined & compressed memories (${reconciled.beforeEnabledCount} → ${reconciled.afterEnabledCount}) for efficiency.`
           );
         }
       } finally {
@@ -1122,7 +1187,7 @@ export default function App() {
         addToast('info', `Self-learned: ${summaryParts.join(' & ')}.`);
       }
 
-      // Automatically reduce & refine once active memories cross the 27B efficiency threshold
+      // Automatically reduce & refine once active memories cross the efficiency threshold
       const cooldownElapsed = Date.now() - lastConsolidatedAtRef.current > 120000;
       if (cooldownElapsed && shouldAutoConsolidateMemories(applied.nextMemories)) {
         void runMemoryConsolidation(endpoint, modelId, { silent: true });
@@ -1336,17 +1401,26 @@ export default function App() {
       let firstTokenAt: number | null = null;
       const streamRequestedAt = performance.now();
 
+      const sampling = resolveChatSampling(
+        agentSettings,
+        activePersona && activePersona.id !== 'persona-default'
+          ? { temperature: activePersona.temperature }
+          : undefined
+      );
+
       try {
         await streamChatCompletion(
           endpoint,
           modelId,
           historyForModel,
           {
-            temperature: agentSettings.temperature,
-            topP: agentSettings.topP,
+            temperature: sampling.temperature,
+            topP: sampling.topP,
+            topK: sampling.topK,
             maxTokens: agentSettings.maxTokens,
-            repeatPenalty: agentSettings.repeatPenalty,
-            enableThinking: agentSettings.enableThinking,
+            repeatPenalty: sampling.repeatPenalty,
+            enableThinking: sampling.enableThinking,
+            reasoningEffort: sampling.reasoningEffort,
             systemPrompt,
           },
           controller.signal,
@@ -1567,9 +1641,12 @@ export default function App() {
       memories,
       agentSettings.temperature,
       agentSettings.topP,
+      agentSettings.manualTemperature,
+      agentSettings.manualTopP,
       agentSettings.maxTokens,
       agentSettings.repeatPenalty,
       agentSettings.enableThinking,
+      agentSettings.thinkingMode,
       supabaseEnabled,
       supabaseConfig,
       authUser?.id,
@@ -2525,7 +2602,18 @@ export default function App() {
 
   const handleSelectPersona = (persona: PersonaProfile) => {
     setActivePersonaId(persona.id);
-    setAgentSettings((prev) => ({ ...prev, temperature: persona.temperature }));
+    if (persona.id === 'persona-default') {
+      const mode = isValidThinkingMode(agentSettings.thinkingMode)
+        ? agentSettings.thinkingMode
+        : DEFAULT_THINKING_MODE;
+      const cfg = THINKING_MODE_CONFIGS[mode];
+      setAgentSettings((prev) => ({
+        ...prev,
+        temperature: prev.manualTemperature ?? cfg.temperature,
+      }));
+    } else {
+      setAgentSettings((prev) => ({ ...prev, temperature: persona.temperature }));
+    }
     if (activeChatId) {
       setChats((prev) =>
         prev.map((c) => {
@@ -2541,6 +2629,23 @@ export default function App() {
     }
     addToast('info', `Persona: ${persona.name}`);
   };
+
+  const handleCycleThinkingMode = useCallback(() => {
+    setAgentSettings((prev) => {
+      const current = isValidThinkingMode(prev.thinkingMode)
+        ? prev.thinkingMode
+        : DEFAULT_THINKING_MODE;
+      const nextMode = cycleThinkingMode(current);
+      const cfg = THINKING_MODE_CONFIGS[nextMode];
+      return {
+        ...prev,
+        thinkingMode: nextMode,
+        enableThinking: cfg.enableThinking,
+        temperature: prev.manualTemperature ?? cfg.temperature,
+        topP: prev.manualTopP ?? cfg.topP,
+      };
+    });
+  }, []);
 
   const handleCreatePersona = (data: Omit<PersonaProfile, 'id'>) => {
     const persona: PersonaProfile = { ...data, id: createId('persona') };
@@ -2956,6 +3061,7 @@ export default function App() {
             isBusy={isBusy}
             isRedesigning={isRedesigning}
             agentSettings={agentSettings}
+            onCycleThinkingMode={handleCycleThinkingMode}
             onSetAgentMode={(enabled: boolean, mode?: AgentModeType) => {
               if (enabled && !license.unlocked) {
                 addToast(
@@ -3069,7 +3175,7 @@ export default function App() {
         onUpdateLicense={handleUpdateLicense}
         onSaveEndpoint={handleSaveEndpoint}
         onDeleteEndpoint={handleDeleteEndpoint}
-        onRestoreDefaultQwen={handleRestoreDefaultQwen}
+        onRestoreDefaultModels={handleRestoreDefaultModels}
         onSelectEndpoint={(epId) => {
           const ep = endpoints.find((e) => e.id === epId);
           if (ep) {

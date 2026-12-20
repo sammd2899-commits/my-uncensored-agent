@@ -11,17 +11,24 @@ import type {
   SecuritySettings,
   SlashCommand,
   SupabaseConfig,
+  ThinkingMode,
   ToolSettings,
   UsageStats,
 } from '../types';
 import { BACKEND_URL } from '../services/paymentService';
 import { EMPTY_USAGE_STATS } from './multiUserUtils';
 
+export const DEFAULT_MODEL_ID = 'qwen4-35b-a3b-unbound';
+export const DEFAULT_API_KEY = 'lm-studio';
+export const DEFAULT_CONTEXT_WINDOW_STR = '131072';
+export const DEFAULT_THINKING_MODE: ThinkingMode = 'low';
+
 export const STORAGE_KEYS = {
   ENDPOINTS: 'lumina_endpoints_v1',
   CHATS: 'lumina_chats_v1',
   ACTIVE_CHAT_ID: 'lumina_active_chat_v1',
   AGENT_SETTINGS: 'lumina_agent_settings_v1',
+  THINKING_MODE: 'lumina_thinking_mode_v1',
   APPEARANCE: 'lumina_appearance_v1',
   FOLDERS: 'lumina_folders_v1',
   MEMORIES: 'lumina_memories_v1',
@@ -58,32 +65,177 @@ export function resolveAgentSystemPrompt(prompt?: string): string {
   return prompt as string;
 }
 
+export interface ThinkingModeConfig {
+  mode: ThinkingMode;
+  label: 'Fast' | 'Think' | 'Deep';
+  shortDesc: string;
+  tooltip: string;
+  reasoningEffort: ThinkingMode;
+  enableThinking: boolean;
+  temperature: number;
+  topP: number;
+  topK: number;
+  repeatPenalty: number;
+}
+
+export const THINKING_MODE_CONFIGS: Record<ThinkingMode, ThinkingModeConfig> = {
+  off: {
+    mode: 'off',
+    label: 'Fast',
+    shortDesc: 'instant direct replies, no thinking',
+    tooltip: 'Fast (off) — instant direct replies, no thinking',
+    reasoningEffort: 'off',
+    enableThinking: false,
+    temperature: 0.7,
+    topP: 0.8,
+    topK: 20,
+    repeatPenalty: 1.0,
+  },
+  low: {
+    mode: 'low',
+    label: 'Think',
+    shortDesc: 'balanced reasoning for chat, roleplay & multilingual',
+    tooltip: 'Think (low) — balanced reasoning for chat, roleplay & multilingual',
+    reasoningEffort: 'low',
+    enableThinking: true,
+    temperature: 0.7,
+    topP: 0.95,
+    topK: 20,
+    repeatPenalty: 1.0,
+  },
+  high: {
+    mode: 'high',
+    label: 'Deep',
+    shortDesc: 'deep logic, analysis & cybersecurity',
+    tooltip: 'Deep (high) — deep logic, analysis & cybersecurity',
+    reasoningEffort: 'high',
+    enableThinking: true,
+    temperature: 1.0,
+    topP: 0.95,
+    topK: 20,
+    repeatPenalty: 1.0,
+  },
+};
+
+export function isValidThinkingMode(value: unknown): value is ThinkingMode {
+  return value === 'off' || value === 'low' || value === 'high';
+}
+
+export function cycleThinkingMode(current: ThinkingMode): ThinkingMode {
+  if (current === 'off') return 'low';
+  if (current === 'low') return 'high';
+  return 'off';
+}
+
+export function resolveChatSampling(
+  agentSettings: AgentModeSettings,
+  personaOverride?: { temperature?: number; topP?: number }
+): {
+  thinkingMode: ThinkingMode;
+  reasoningEffort: ThinkingMode;
+  enableThinking: boolean;
+  temperature: number;
+  topP: number;
+  topK: number;
+  repeatPenalty: number;
+} {
+  const mode: ThinkingMode = isValidThinkingMode(agentSettings.thinkingMode)
+    ? agentSettings.thinkingMode
+    : DEFAULT_THINKING_MODE;
+  const cfg = THINKING_MODE_CONFIGS[mode];
+
+  const manualTemp =
+    typeof agentSettings.manualTemperature === 'number' &&
+    Number.isFinite(agentSettings.manualTemperature)
+      ? agentSettings.manualTemperature
+      : undefined;
+  const manualTopP =
+    typeof agentSettings.manualTopP === 'number' &&
+    Number.isFinite(agentSettings.manualTopP)
+      ? agentSettings.manualTopP
+      : undefined;
+
+  const temperature = manualTemp ?? personaOverride?.temperature ?? cfg.temperature;
+  const topP = manualTopP ?? personaOverride?.topP ?? cfg.topP;
+  const repeatPenalty =
+    typeof agentSettings.repeatPenalty === 'number' &&
+    Number.isFinite(agentSettings.repeatPenalty) &&
+    agentSettings.repeatPenalty > 0 &&
+    agentSettings.repeatPenalty !== 1.08
+      ? agentSettings.repeatPenalty
+      : cfg.repeatPenalty;
+
+  return {
+    thinkingMode: mode,
+    reasoningEffort: cfg.reasoningEffort,
+    enableThinking: cfg.enableThinking,
+    temperature,
+    topP,
+    topK: cfg.topK,
+    repeatPenalty,
+  };
+}
+
 export const DEFAULT_AGENT_SETTINGS: AgentModeSettings = {
   enabled: false,
   mode: 'prompt-optimizer',
   executionMode: 'auto-send',
   systemPrompt: DEFAULT_AGENT_SYSTEM_PROMPT,
-  temperature: 0.65,
-  topP: 0.9,
+  temperature: 0.7,
+  topP: 0.95,
   maxTokens: 4096,
-  repeatPenalty: 1.08,
-  enableThinking: false,
+  repeatPenalty: 1.0,
+  enableThinking: true,
+  thinkingMode: DEFAULT_THINKING_MODE,
   autoSaveMemories: true,
   kaggleTimerEnabled: true,
 };
 
 export function normalizeAgentSettings(
-  raw?: Partial<AgentModeSettings> | null
+  raw?: Partial<AgentModeSettings> | null,
+  persistedThinkingMode?: ThinkingMode | null
 ): AgentModeSettings {
+  const mode: ThinkingMode = isValidThinkingMode(raw?.thinkingMode)
+    ? raw!.thinkingMode
+    : isValidThinkingMode(persistedThinkingMode)
+      ? persistedThinkingMode
+      : DEFAULT_THINKING_MODE;
+  const cfg = THINKING_MODE_CONFIGS[mode];
+
+  const manualTemperature =
+    typeof raw?.manualTemperature === 'number' && Number.isFinite(raw.manualTemperature)
+      ? raw.manualTemperature
+      : undefined;
+  const manualTopP =
+    typeof raw?.manualTopP === 'number' && Number.isFinite(raw.manualTopP)
+      ? raw.manualTopP
+      : undefined;
+
+  const rawRepeatPenalty = raw?.repeatPenalty;
+  // Reset legacy stale 1.08 factory default to 1.0
+  const repeatPenalty =
+    typeof rawRepeatPenalty === 'number' &&
+    Number.isFinite(rawRepeatPenalty) &&
+    rawRepeatPenalty > 0 &&
+    rawRepeatPenalty !== 1.08
+      ? rawRepeatPenalty
+      : 1.0;
+
   return {
     ...DEFAULT_AGENT_SETTINGS,
     ...(raw ?? {}),
     systemPrompt: resolveAgentSystemPrompt(raw?.systemPrompt),
-    // Always use built-in Qwen 27B tuned sampling defaults so stale saved slider values cannot linger
-    temperature: DEFAULT_AGENT_SETTINGS.temperature,
-    topP: DEFAULT_AGENT_SETTINGS.topP,
-    maxTokens: DEFAULT_AGENT_SETTINGS.maxTokens,
-    repeatPenalty: DEFAULT_AGENT_SETTINGS.repeatPenalty,
+    thinkingMode: mode,
+    enableThinking: cfg.enableThinking,
+    temperature: manualTemperature ?? cfg.temperature,
+    topP: manualTopP ?? cfg.topP,
+    maxTokens:
+      typeof raw?.maxTokens === 'number' && Number.isFinite(raw.maxTokens) && raw.maxTokens >= 256
+        ? raw.maxTokens
+        : DEFAULT_AGENT_SETTINGS.maxTokens,
+    repeatPenalty,
+    ...(manualTemperature !== undefined ? { manualTemperature } : {}),
+    ...(manualTopP !== undefined ? { manualTopP } : {}),
   };
 }
 
@@ -155,7 +307,7 @@ export const BUILTIN_PERSONAS: PersonaProfile[] = [
     name: 'Default Assistant',
     description: 'Balanced, slightly detailed answers that strictly respect length requests.',
     systemPrompt: DEFAULT_BALANCED_ASSISTANT_PROMPT,
-    temperature: 0.65,
+    temperature: 0.7,
     isBuiltin: true,
   },
   {
@@ -243,24 +395,90 @@ export const BUILTIN_SLASH_COMMANDS: SlashCommand[] = [
   },
 ];
 
-export const PRIMARY_QWEN_PROVIDER_ID = 'kaggle-qwen-27b';
-export const PRIMARY_QWEN_ENDPOINT_ID = 'ep-kaggle-qwen-27b';
+export const PRIMARY_QWEN_NAME = 'Qwen4 35B Unbound';
+export const PRIMARY_QWEN_PROVIDER_ID = 'kaggle-qwen4-35b';
+export const PRIMARY_QWEN_ENDPOINT_ID = 'ep-kaggle-qwen4-35b';
+
+export const DEFAULT_IMAGE_NAME = 'Qwen-Image 2.1 Turbo';
+export const DEFAULT_IMAGE_PROVIDER_ID = 'qwen-image-2.1-turbo';
+export const DEFAULT_IMAGE_ENDPOINT_ID = 'ep-qwen-image-2-1-turbo';
+export const DEFAULT_IMAGE_MODEL_ID = 'qwen-image-2.1-turbo';
+
+const LEGACY_QWEN_MODEL_REGEX = /qwen3\.8/i;
+const LEGACY_PRIMARY_PROVIDER_REGEX = /^kaggle-qwen-[2][7]b$/i;
+const LEGACY_PRIMARY_ENDPOINT_ID_REGEX = /^ep-kaggle-qwen-[2][7]b$/i;
+const LEGACY_PRIMARY_NAME_REGEX = /^(kaggle qwen [2][7]b|kaggle qwen4 35b)$/i;
+const LEGACY_CONTEXT_NUM = 48 * 1024;
+
+export function isLegacyQwenModelId(modelId?: string | null): boolean {
+  return Boolean(modelId && LEGACY_QWEN_MODEL_REGEX.test(modelId));
+}
 
 export function isPrimaryQwenEndpoint(ep: Pick<CustomEndpoint, 'providerId'> | null | undefined): boolean {
-  return Boolean(ep && ep.providerId === PRIMARY_QWEN_PROVIDER_ID);
+  return Boolean(
+    ep &&
+      (ep.providerId === PRIMARY_QWEN_PROVIDER_ID ||
+        LEGACY_PRIMARY_PROVIDER_REGEX.test(ep.providerId))
+  );
+}
+
+export function isDefaultImageEndpoint(ep: Pick<CustomEndpoint, 'providerId'> | null | undefined): boolean {
+  return Boolean(ep && ep.providerId === DEFAULT_IMAGE_PROVIDER_ID);
+}
+
+export function isBuiltinPresetEndpoint(ep: Pick<CustomEndpoint, 'providerId'> | null | undefined): boolean {
+  return isPrimaryQwenEndpoint(ep) || isDefaultImageEndpoint(ep);
+}
+
+export function formatPresetSubtitle(
+  ep: Pick<CustomEndpoint, 'defaultModel' | 'contextLength' | 'apiMode'>
+): string {
+  const model = (ep.defaultModel || '').trim() || 'Default model';
+  if (ep.apiMode === 'image-generation') {
+    return `${model} · Image`;
+  }
+  const rawCtx = String(ep.contextLength || '').trim();
+  const numCtx = Number(rawCtx);
+  if (Number.isFinite(numCtx) && numCtx > 0) {
+    const label = numCtx >= 1024 && numCtx % 1024 === 0 ? `${numCtx / 1024}K` : rawCtx;
+    return `${model} · ${label}`;
+  }
+  if (rawCtx && rawCtx.toLowerCase() !== 'auto') {
+    return `${model} · ${rawCtx}`;
+  }
+  return model;
 }
 
 export function createPrimaryQwenEndpoint(useForNewChats = true): CustomEndpoint {
   return {
     id: PRIMARY_QWEN_ENDPOINT_ID,
-    name: 'Kaggle Qwen 27B',
+    name: PRIMARY_QWEN_NAME,
     providerId: PRIMARY_QWEN_PROVIDER_ID,
     url: '',
     apiMode: 'chat-completions',
-    defaultModel: 'huihui-qwen3.8-27b',
-    discoveredModels: ['huihui-qwen3.8-27b'],
-    contextLength: '49152',
-    apiKey: 'lm-studio',
+    defaultModel: DEFAULT_MODEL_ID,
+    discoveredModels: [DEFAULT_MODEL_ID],
+    contextLength: DEFAULT_CONTEXT_WINDOW_STR,
+    apiKey: DEFAULT_API_KEY,
+    useForNewChats,
+    isFallback: false,
+    discoverModels: true,
+    status: 'untested',
+  };
+}
+
+export function createDefaultImageEndpoint(useForNewChats = false): CustomEndpoint {
+  return {
+    id: DEFAULT_IMAGE_ENDPOINT_ID,
+    name: DEFAULT_IMAGE_NAME,
+    providerId: DEFAULT_IMAGE_PROVIDER_ID,
+    url: '',
+    apiMode: 'image-generation',
+    defaultModel: DEFAULT_IMAGE_MODEL_ID,
+    discoveredModels: [DEFAULT_IMAGE_MODEL_ID],
+    contextLength: 'Auto',
+    defaultImageSize: '1024x1024',
+    apiKey: DEFAULT_API_KEY,
     useForNewChats,
     isFallback: false,
     discoverModels: true,
@@ -269,24 +487,156 @@ export function createPrimaryQwenEndpoint(useForNewChats = true): CustomEndpoint
 }
 
 export function createDefaultEndpoints(): CustomEndpoint[] {
-  return [createPrimaryQwenEndpoint(true)];
+  return [createPrimaryQwenEndpoint(true), createDefaultImageEndpoint(false)];
+}
+
+export function migrateEndpoints(endpoints: CustomEndpoint[]): {
+  endpoints: CustomEndpoint[];
+  changed: boolean;
+} {
+  let changed = false;
+  const migrated = endpoints.map((ep) => {
+    let next = ep;
+    const isLegacyPrimary =
+      LEGACY_PRIMARY_PROVIDER_REGEX.test(ep.providerId || '') ||
+      LEGACY_PRIMARY_ENDPOINT_ID_REGEX.test(ep.id || '');
+    const isPrimary = isLegacyPrimary || ep.providerId === PRIMARY_QWEN_PROVIDER_ID;
+
+    const nextDefaultModel = isLegacyQwenModelId(ep.defaultModel)
+      ? DEFAULT_MODEL_ID
+      : ep.defaultModel;
+
+    const rawModels = Array.isArray(ep.discoveredModels) ? ep.discoveredModels : [];
+    const mappedModels = rawModels.map((m) => (isLegacyQwenModelId(m) ? DEFAULT_MODEL_ID : m));
+    const nextDiscoveredModels = Array.from(new Set(mappedModels));
+
+    const numericCtx = Number(String(ep.contextLength || '').trim());
+    const nextContextLength =
+      numericCtx === LEGACY_CONTEXT_NUM ? DEFAULT_CONTEXT_WINDOW_STR : ep.contextLength;
+
+    const nextProviderId = isLegacyPrimary ? PRIMARY_QWEN_PROVIDER_ID : ep.providerId;
+    const nextId = LEGACY_PRIMARY_ENDPOINT_ID_REGEX.test(ep.id || '')
+      ? PRIMARY_QWEN_ENDPOINT_ID
+      : ep.id;
+    const nextName =
+      isPrimary && LEGACY_PRIMARY_NAME_REGEX.test((ep.name || '').trim())
+        ? PRIMARY_QWEN_NAME
+        : ep.name;
+    const nextApiKey = isPrimary && !ep.apiKey ? DEFAULT_API_KEY : ep.apiKey;
+
+    if (
+      nextDefaultModel !== ep.defaultModel ||
+      nextContextLength !== ep.contextLength ||
+      nextProviderId !== ep.providerId ||
+      nextId !== ep.id ||
+      nextName !== ep.name ||
+      nextApiKey !== ep.apiKey ||
+      nextDiscoveredModels.length !== rawModels.length ||
+      nextDiscoveredModels.some((m, idx) => m !== rawModels[idx])
+    ) {
+      changed = true;
+      next = {
+        ...ep,
+        id: nextId,
+        name: nextName,
+        providerId: nextProviderId,
+        defaultModel: nextDefaultModel,
+        discoveredModels: nextDiscoveredModels,
+        contextLength: nextContextLength,
+        apiKey: nextApiKey,
+      };
+    }
+    return next;
+  });
+
+  return { endpoints: migrated, changed };
+}
+
+export function migrateChats(chats: ChatSession[]): {
+  chats: ChatSession[];
+  changed: boolean;
+} {
+  let changed = false;
+  const migrated = chats.map((chat) => {
+    const nextModelId = isLegacyQwenModelId(chat.modelId) ? DEFAULT_MODEL_ID : chat.modelId;
+    const nextEndpointId = LEGACY_PRIMARY_ENDPOINT_ID_REGEX.test(chat.endpointId || '')
+      ? PRIMARY_QWEN_ENDPOINT_ID
+      : chat.endpointId;
+    let msgsChanged = false;
+    const nextMessages = Array.isArray(chat.messages)
+      ? chat.messages.map((msg) => {
+          const updateModel = isLegacyQwenModelId(msg.modelId);
+          const updateEpName = LEGACY_PRIMARY_NAME_REGEX.test((msg.endpointName || '').trim());
+          if (updateModel || updateEpName) {
+            msgsChanged = true;
+            return {
+              ...msg,
+              ...(updateModel ? { modelId: DEFAULT_MODEL_ID } : {}),
+              ...(updateEpName ? { endpointName: PRIMARY_QWEN_NAME } : {}),
+            };
+          }
+          return msg;
+        })
+      : [];
+
+    if (nextModelId !== chat.modelId || nextEndpointId !== chat.endpointId || msgsChanged) {
+      changed = true;
+      return {
+        ...chat,
+        modelId: nextModelId,
+        endpointId: nextEndpointId,
+        messages: nextMessages,
+      };
+    }
+    return chat;
+  });
+  return { chats: migrated, changed };
 }
 
 /**
- * Ensures the primary starter "Kaggle Qwen 27B" endpoint exists unless the user
+ * Ensures the primary starter "Qwen4 35B Unbound" endpoint exists unless the user
  * explicitly double-confirmed deleting it in this account. Never overwrites an
- * existing `kaggle-qwen-27b` endpoint or its saved URL.
+ * existing primary endpoint or its saved URL.
  */
 export function ensurePrimaryQwenEndpoint(
   endpoints: CustomEndpoint[],
   primaryQwenDeleted = false
 ): CustomEndpoint[] {
   if (primaryQwenDeleted) return endpoints;
-  if (endpoints.some((ep) => ep.providerId === PRIMARY_QWEN_PROVIDER_ID)) {
+  if (endpoints.some((ep) => isPrimaryQwenEndpoint(ep))) {
     return endpoints;
   }
   const hasOtherDefault = endpoints.some((ep) => ep.useForNewChats);
   return [createPrimaryQwenEndpoint(!hasOtherDefault), ...endpoints];
+}
+
+/**
+ * Ensures both built-in preset endpoints ("Qwen4 35B Unbound" and "Qwen-Image 2.1 Turbo")
+ * exist unless the user explicitly double-confirmed deleting them. Never overwrites
+ * existing endpoints or their saved URLs.
+ */
+export function ensureDefaultEndpoints(
+  endpoints: CustomEndpoint[],
+  options?: { primaryQwenDeleted?: boolean; defaultImageDeleted?: boolean }
+): CustomEndpoint[] {
+  const primaryDeleted = Boolean(options?.primaryQwenDeleted);
+  const imageDeleted = Boolean(options?.defaultImageDeleted);
+
+  let next = ensurePrimaryQwenEndpoint(endpoints, primaryDeleted);
+  if (!imageDeleted && !next.some((ep) => isDefaultImageEndpoint(ep))) {
+    const primaryIdx = next.findIndex((ep) => isPrimaryQwenEndpoint(ep));
+    const imagePreset = createDefaultImageEndpoint(false);
+    if (primaryIdx >= 0) {
+      next = [
+        ...next.slice(0, primaryIdx + 1),
+        imagePreset,
+        ...next.slice(primaryIdx + 1),
+      ];
+    } else {
+      next = [...next, imagePreset];
+    }
+  }
+  return next;
 }
 
 function safeReadJson<T>(key: string, fallback: T): T {
@@ -310,11 +660,23 @@ function safeWriteJson(key: string, value: unknown): void {
 export function loadEndpoints(): CustomEndpoint[] {
   const storedAgent = safeReadJson<Partial<AgentModeSettings>>(STORAGE_KEYS.AGENT_SETTINGS, {});
   const primaryDeleted = Boolean(storedAgent.primaryQwenDeleted);
+  const imageDeleted = Boolean(storedAgent.defaultImageDeleted);
   const stored = safeReadJson<CustomEndpoint[] | null>(STORAGE_KEYS.ENDPOINTS, null);
   if (!Array.isArray(stored) || stored.length === 0) {
-    return primaryDeleted ? [] : createDefaultEndpoints();
+    return ensureDefaultEndpoints([], {
+      primaryQwenDeleted: primaryDeleted,
+      defaultImageDeleted: imageDeleted,
+    });
   }
-  return ensurePrimaryQwenEndpoint(stored, primaryDeleted);
+  const ensured = ensureDefaultEndpoints(stored, {
+    primaryQwenDeleted: primaryDeleted,
+    defaultImageDeleted: imageDeleted,
+  });
+  const { endpoints: migrated, changed } = migrateEndpoints(ensured);
+  if (changed) {
+    saveEndpoints(migrated);
+  }
+  return migrated;
 }
 
 export function saveEndpoints(endpoints: CustomEndpoint[]): void {
@@ -323,7 +685,12 @@ export function saveEndpoints(endpoints: CustomEndpoint[]): void {
 
 export function loadChats(): ChatSession[] {
   const stored = safeReadJson<ChatSession[]>(STORAGE_KEYS.CHATS, []);
-  return Array.isArray(stored) ? stored : [];
+  if (!Array.isArray(stored)) return [];
+  const { chats: migrated, changed } = migrateChats(stored);
+  if (changed) {
+    saveChats(migrated);
+  }
+  return migrated;
 }
 
 export function saveChats(chats: ChatSession[]): void {
@@ -350,13 +717,43 @@ export function saveActiveChatId(chatId: string | null): void {
   }
 }
 
+export function loadThinkingMode(): ThinkingMode {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.THINKING_MODE);
+    if (isValidThinkingMode(raw)) return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  return DEFAULT_THINKING_MODE;
+}
+
+export function saveThinkingMode(mode: ThinkingMode): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEYS.THINKING_MODE, mode);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function loadAgentSettings(): AgentModeSettings {
-  const stored = safeReadJson<Partial<AgentModeSettings>>(STORAGE_KEYS.AGENT_SETTINGS, {});
-  return normalizeAgentSettings(stored);
+  const stored = safeReadJson<Partial<AgentModeSettings> | null>(STORAGE_KEYS.AGENT_SETTINGS, null);
+  let persistedMode: ThinkingMode | null = null;
+  try {
+    const rawMode = window.localStorage.getItem(STORAGE_KEYS.THINKING_MODE);
+    if (isValidThinkingMode(rawMode)) {
+      persistedMode = rawMode;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return normalizeAgentSettings(stored, persistedMode);
 }
 
 export function saveAgentSettings(settings: AgentModeSettings): void {
   safeWriteJson(STORAGE_KEYS.AGENT_SETTINGS, settings);
+  if (isValidThinkingMode(settings.thinkingMode)) {
+    saveThinkingMode(settings.thinkingMode);
+  }
 }
 
 export function loadAppearance(): AppearanceSettings {
@@ -618,6 +1015,7 @@ export function clearLocalUserData(): void {
       STORAGE_KEYS.CHATS,
       STORAGE_KEYS.ACTIVE_CHAT_ID,
       STORAGE_KEYS.AGENT_SETTINGS,
+      STORAGE_KEYS.THINKING_MODE,
       STORAGE_KEYS.FOLDERS,
       STORAGE_KEYS.MEMORIES,
       STORAGE_KEYS.PERSONAS,
@@ -730,8 +1128,11 @@ export function parseBackupJson(raw: string): { ok: true; data: BackupPayload } 
       data: {
         version: parsed.version === 2 ? 2 : 1,
         exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
-        endpoints: validEndpoints.length > 0 ? validEndpoints : createDefaultEndpoints(),
-        chats: validChats,
+        endpoints:
+          validEndpoints.length > 0
+            ? migrateEndpoints(validEndpoints).endpoints
+            : createDefaultEndpoints(),
+        chats: migrateChats(validChats).chats,
         folders: Array.isArray(parsed.folders) && parsed.folders.length > 0 ? parsed.folders : undefined,
         memories: Array.isArray(parsed.memories) ? parsed.memories : undefined,
         personas: Array.isArray(parsed.personas) && parsed.personas.length > 0 ? parsed.personas : undefined,

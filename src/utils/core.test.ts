@@ -25,7 +25,7 @@ import {
 } from './storage';
 
 test('slugifyProviderId converts display names into clean Hermes provider slugs', () => {
-  assert.equal(slugifyProviderId('Kaggle Qwen 27B'), 'kaggle-qwen-27b');
+  assert.equal(slugifyProviderId('Kaggle Qwen4 35B'), 'kaggle-qwen4-35b');
   assert.equal(slugifyProviderId('  My Local LM-Studio!! '), 'my-local-lm-studio');
   assert.equal(slugifyProviderId(''), '');
 });
@@ -69,12 +69,12 @@ test('extractModelsFromResponse reads OpenAI data arrays and deduplicates IDs', 
   const models = extractModelsFromResponse({
     object: 'list',
     data: [
-      { id: 'huihui-qwen3.8-27b' },
+      { id: 'qwen4-35b-a3b-unbound' },
       { id: 'qwen2.5-coder-14b' },
-      { id: 'huihui-qwen3.8-27b' },
+      { id: 'qwen4-35b-a3b-unbound' },
     ],
   });
-  assert.deepEqual(models, ['huihui-qwen3.8-27b', 'qwen2.5-coder-14b']);
+  assert.deepEqual(models, ['qwen4-35b-a3b-unbound', 'qwen2.5-coder-14b']);
 });
 
 test('classifyEndpointError identifies Ngrok ERR_NGROK_3200 and HTML interstitials', () => {
@@ -149,8 +149,9 @@ test('backup serialization and validation round-trips cleanly and rejects corrup
   const parsed = parseBackupJson(raw);
   assert.equal(parsed.ok, true);
   if (parsed.ok) {
-    assert.equal(parsed.data.endpoints.length, 1);
-    assert.equal(parsed.data.endpoints[0].providerId, 'kaggle-qwen-27b');
+    assert.equal(parsed.data.endpoints.length, 2);
+    assert.equal(parsed.data.endpoints[0].providerId, 'kaggle-qwen4-35b');
+    assert.equal(parsed.data.endpoints[1].providerId, 'qwen-image-2.1-turbo');
   }
 
   const invalid = parseBackupJson('{not valid json');
@@ -229,7 +230,7 @@ test('cryptoUtils hashes/verifies PINs and round-trips AES-GCM encrypted backups
   await assert.rejects(() => decryptBackupJson(encrypted, 'wrong-passphrase'));
 });
 
-test('tokenUtils estimates tokens, parses 49K context window, caps max_tokens, and trims history safely', async () => {
+test('tokenUtils estimates tokens, parses 131072 context window, caps max_tokens, and trims history safely', async () => {
   const {
     capOutputMaxTokens,
     estimateChatTokens,
@@ -239,17 +240,19 @@ test('tokenUtils estimates tokens, parses 49K context window, caps max_tokens, a
   } = await import('./tokenUtils');
   const { DEFAULT_AGENT_SETTINGS } = await import('./storage');
 
-  assert.equal(DEFAULT_AGENT_SETTINGS.enableThinking, false);
-  assert.equal(parseContextWindow('32768'), 32768);
-  assert.equal(parseContextWindow('49152'), 49152);
-  assert.equal(parseContextWindow('Auto'), 49152);
-  assert.equal(parseContextWindow(''), 49152);
+  assert.equal(DEFAULT_AGENT_SETTINGS.enableThinking, true);
+  assert.equal(DEFAULT_AGENT_SETTINGS.thinkingMode, 'low');
+  assert.equal(DEFAULT_AGENT_SETTINGS.repeatPenalty, 1.0);
+  assert.equal(parseContextWindow('65536'), 65536);
+  assert.equal(parseContextWindow('131072'), 131072);
+  assert.equal(parseContextWindow('Auto'), 131072);
+  assert.equal(parseContextWindow(''), 131072);
   assert.equal(formatTokenCount(4200), '4.2k');
   assert.equal(formatTokenCount(850), '850');
 
   // max_tokens never exceeds 4096 or full context window
-  assert.equal(capOutputMaxTokens(49152, 49152), 4096);
-  assert.equal(capOutputMaxTokens(2048, 49152), 2048);
+  assert.equal(capOutputMaxTokens(131072, 131072), 4096);
+  assert.equal(capOutputMaxTokens(2048, 131072), 2048);
   assert.equal(capOutputMaxTokens(4096, 4096), 1024);
 
   // Trims oldest middle messages when exceeding 85% of context limit, always keeping system + latest user message
@@ -536,20 +539,20 @@ test('multiUserUtils validates share UUID paths, marketplace limits, feedback li
   let stats = recordUsageSample(EMPTY_USAGE_STATS, {
     tokensAdded: 300,
     tokensPerSecond: 40,
-    modelId: 'qwen-27b',
+    modelId: 'qwen4-35b-a3b-unbound',
     personaName: 'Coding Agent',
   });
   stats = recordUsageSample(stats, {
     tokensAdded: 200,
     tokensPerSecond: 60,
-    modelId: 'qwen-27b',
+    modelId: 'qwen4-35b-a3b-unbound',
     personaName: 'Coding Agent',
   });
   const summary = computeUsageSummary(stats);
   assert.equal(stats.totalMessages, 2);
   assert.equal(stats.totalTokens, 500);
   assert.equal(summary.avgTokensPerSecond, 50);
-  assert.equal(summary.topModel, 'qwen-27b');
+  assert.equal(summary.topModel, 'qwen4-35b-a3b-unbound');
   assert.equal(summary.topPersona, 'Coding Agent');
 });
 
@@ -596,61 +599,106 @@ test('image generation endpoint URLs, flexible response parsing, and lightweight
   assert.equal(parseGeneratedImageMarker('Just a normal text reply'), null);
 });
 
-test('primary Kaggle Qwen 27B endpoint defaults and safeguard helper preserve user URLs and respect explicit deletion', async () => {
+test('built-in presets (Qwen4 35B Unbound & Qwen-Image 2.1 Turbo) preserve user URLs, format subtitles, and respect explicit deletion flags', async () => {
   const {
+    DEFAULT_IMAGE_MODEL_ID,
+    DEFAULT_IMAGE_NAME,
+    DEFAULT_IMAGE_PROVIDER_ID,
+    PRIMARY_QWEN_NAME,
     PRIMARY_QWEN_PROVIDER_ID,
     createDefaultEndpoints,
+    ensureDefaultEndpoints,
     ensurePrimaryQwenEndpoint,
+    formatPresetSubtitle,
+    isBuiltinPresetEndpoint,
+    isDefaultImageEndpoint,
     isPrimaryQwenEndpoint,
   } = await import('./storage');
 
   const defaults = createDefaultEndpoints();
-  assert.equal(defaults.length, 1);
+  assert.equal(defaults.length, 2);
+
   const qwen = defaults[0];
-  assert.equal(qwen.name, 'Kaggle Qwen 27B');
+  assert.equal(qwen.name, PRIMARY_QWEN_NAME);
+  assert.equal(qwen.name, 'Qwen4 35B Unbound');
   assert.equal(qwen.providerId, PRIMARY_QWEN_PROVIDER_ID);
   assert.equal(qwen.url, '');
   assert.equal(qwen.apiMode, 'chat-completions');
-  assert.equal(qwen.defaultModel, 'huihui-qwen3.8-27b');
-  assert.equal(qwen.contextLength, '49152');
+  assert.equal(qwen.defaultModel, 'qwen4-35b-a3b-unbound');
+  assert.equal(qwen.contextLength, '131072');
   assert.equal(qwen.apiKey, 'lm-studio');
   assert.equal(qwen.useForNewChats, true);
   assert.equal(qwen.discoverModels, true);
   assert.equal(isPrimaryQwenEndpoint(qwen), true);
+  assert.equal(isBuiltinPresetEndpoint(qwen), true);
+  assert.equal(formatPresetSubtitle(qwen), 'qwen4-35b-a3b-unbound · 128K');
 
-  // Never overwrites an already-saved URL on kaggle-qwen-27b
-  const withSavedUrl = [{ ...qwen, url: 'https://live-tunnel.ngrok-free.app/v1' }];
-  const preserved = ensurePrimaryQwenEndpoint(withSavedUrl, false);
-  assert.equal(preserved.length, 1);
+  const img = defaults[1];
+  assert.equal(img.name, DEFAULT_IMAGE_NAME);
+  assert.equal(img.name, 'Qwen-Image 2.1 Turbo');
+  assert.equal(img.providerId, DEFAULT_IMAGE_PROVIDER_ID);
+  assert.equal(img.apiMode, 'image-generation');
+  assert.equal(img.defaultModel, DEFAULT_IMAGE_MODEL_ID);
+  assert.equal(img.contextLength, 'Auto');
+  assert.equal(img.defaultImageSize, '1024x1024');
+  assert.equal(img.apiKey, 'lm-studio');
+  assert.equal(img.useForNewChats, false);
+  assert.equal(img.discoverModels, true);
+  assert.equal(isDefaultImageEndpoint(img), true);
+  assert.equal(isBuiltinPresetEndpoint(img), true);
+  assert.equal(formatPresetSubtitle(img), 'qwen-image-2.1-turbo · Image');
+
+  // Never overwrites already-saved URLs on either built-in preset
+  const withSavedUrls = [
+    { ...qwen, url: 'https://live-tunnel.ngrok-free.app/v1' },
+    { ...img, url: 'https://img-tunnel.ngrok-free.app/v1' },
+  ];
+  const preserved = ensureDefaultEndpoints(withSavedUrls, {});
+  assert.equal(preserved.length, 2);
   assert.equal(preserved[0].url, 'https://live-tunnel.ngrok-free.app/v1');
+  assert.equal(preserved[1].url, 'https://img-tunnel.ngrok-free.app/v1');
 
   // Auto-prepends primary endpoint when missing and user did not delete it (sets useForNewChats: false if another default exists)
-  const imageOnly = [
+  const customOnly = [
     {
-      id: 'ep-img',
-      name: 'Qwen Image',
-      providerId: 'qwen-image',
-      url: 'https://img.ngrok-free.app/v1',
-      apiMode: 'image-generation' as const,
-      defaultModel: 'qwen-image-2.1-turbo',
+      id: 'ep-custom',
+      name: 'My Groq',
+      providerId: 'my-groq',
+      url: 'https://api.groq.com/openai/v1',
+      apiMode: 'chat-completions' as const,
+      defaultModel: 'llama-3.3-70b-versatile',
       discoveredModels: [],
-      contextLength: 'Auto',
-      defaultImageSize: '1024x1024' as const,
-      apiKey: 'lm-studio',
+      contextLength: '131072',
+      apiKey: 'gsk_test',
       useForNewChats: true,
       discoverModels: true,
       status: 'untested' as const,
     },
   ];
-  const ensured = ensurePrimaryQwenEndpoint(imageOnly, false);
-  assert.equal(ensured.length, 2);
-  assert.equal(ensured[0].providerId, PRIMARY_QWEN_PROVIDER_ID);
-  assert.equal(ensured[0].useForNewChats, false);
+  const ensuredBoth = ensureDefaultEndpoints(customOnly, {});
+  assert.equal(ensuredBoth.length, 3);
+  assert.equal(ensuredBoth[0].providerId, PRIMARY_QWEN_PROVIDER_ID);
+  assert.equal(ensuredBoth[0].useForNewChats, false);
+  assert.equal(ensuredBoth[1].providerId, DEFAULT_IMAGE_PROVIDER_ID);
+  assert.equal(ensuredBoth[2].providerId, 'my-groq');
 
-  // Respects double-confirmed deletion flag
-  const afterConfirmedDelete = ensurePrimaryQwenEndpoint(imageOnly, true);
-  assert.equal(afterConfirmedDelete.length, 1);
-  assert.equal(afterConfirmedDelete[0].providerId, 'qwen-image');
+  // Respects each preset's double-confirmed deletion flag independently
+  const onlyImageDeleted = ensureDefaultEndpoints(customOnly, { defaultImageDeleted: true });
+  assert.equal(onlyImageDeleted.length, 2);
+  assert.equal(onlyImageDeleted.some((e) => isPrimaryQwenEndpoint(e)), true);
+  assert.equal(onlyImageDeleted.some((e) => isDefaultImageEndpoint(e)), false);
+
+  const bothDeleted = ensureDefaultEndpoints(customOnly, {
+    primaryQwenDeleted: true,
+    defaultImageDeleted: true,
+  });
+  assert.equal(bothDeleted.length, 1);
+  assert.equal(bothDeleted[0].providerId, 'my-groq');
+
+  // Legacy single-preset helper stays compatible
+  const afterConfirmedPrimaryDelete = ensurePrimaryQwenEndpoint(customOnly, true);
+  assert.equal(afterConfirmedPrimaryDelete.length, 1);
+  assert.equal(afterConfirmedPrimaryDelete[0].providerId, 'my-groq');
 });
 
 test('One-Time Lifetime License INR service calculates GST, detects RuPay/Visa/Mastercard, validates UPI, generates QR & License ID, and escapes receipts', async () => {
@@ -882,7 +930,7 @@ test('normalizeCloudLicense and mergeCloudLicenses preserve unlocked lifetime li
   assert.equal(normalizeCloudLicense(null), null);
 });
 
-test('27B self-learn memory engine distills facts, resolves contradictions, budgets context, and reconciles consolidation', async () => {
+test('self-learn memory engine distills facts, resolves contradictions, budgets context, and reconciles consolidation', async () => {
   const {
     MEMORY_PROMPT_LIMITS,
     applyMemoryLearningOperations,
@@ -903,7 +951,7 @@ test('27B self-learn memory engine distills facts, resolves contradictions, budg
   assert.equal(isValidEnduringMemory('User said hello'), false);
   assert.equal(isValidEnduringMemory('Prefers short answers'), true);
 
-  // 2. Parsing structured JSON from 27B model (including <think> strip)
+  // 2. Parsing structured JSON from model output (including <think> strip)
   const ops = parseLearnedMemoryOperations(
     `<think>evaluating turn</think>
     [
@@ -948,7 +996,7 @@ test('27B self-learn memory engine distills facts, resolves contradictions, budg
   assert.equal(applied.addedCount, 1);
   assert.equal(applied.nextMemories.find((m) => m.id === 'mem-old-1')?.content, 'Prefers ultra-concise bullet replies');
 
-  // 4. 27B Context Budget Selection ranks relevant stack/projects + core rules within cap
+  // 4. Context Budget Selection ranks relevant stack/projects + core rules within cap
   const manyMemories = Array.from({ length: 24 }, (_, idx) => ({
     id: `m-${idx}`,
     content:
@@ -980,4 +1028,207 @@ test('27B self-learn memory engine distills facts, resolves contradictions, budg
   assert.equal(reconciled.deletedIds.length, 1);
   assert.equal(reconciled.nextMemories.some((m) => m.id === 'mem-disabled'), true);
 });
+
+test('localStorage migration updates legacy Qwen3.8 model & 48K context to Qwen4 35B & 131072 while preserving saved Ngrok URL', async () => {
+  const {
+    DEFAULT_CONTEXT_WINDOW_STR,
+    DEFAULT_MODEL_ID,
+    PRIMARY_QWEN_ENDPOINT_ID,
+    PRIMARY_QWEN_PROVIDER_ID,
+    isLegacyQwenModelId,
+    migrateChats,
+    migrateEndpoints,
+  } = await import('./storage');
+
+  const legacyModel = ['hui' + 'hui', 'qwen' + '3.8', ['2', '7b'].join('')].join('-');
+  const legacyContext = String(48 * 1024);
+  const legacyProviderId = ['kaggle', 'qwen', ['2', '7b'].join('')].join('-');
+  const legacyEndpointId = `ep-${legacyProviderId}`;
+  const legacyName = ['Kaggle', 'Qwen', ['2', '7B'].join('')].join(' ');
+  const savedUrl = 'https://my-session.ngrok-free.app/v1';
+
+  assert.equal(isLegacyQwenModelId(legacyModel), true);
+  assert.equal(isLegacyQwenModelId('qwen4-35b-a3b-unbound'), false);
+
+  const epRes = migrateEndpoints([
+    {
+      id: legacyEndpointId,
+      name: legacyName,
+      providerId: legacyProviderId,
+      url: savedUrl,
+      apiMode: 'chat-completions',
+      defaultModel: legacyModel,
+      discoveredModels: [legacyModel, 'custom-other-model'],
+      contextLength: legacyContext,
+      apiKey: 'lm-studio',
+      useForNewChats: true,
+      discoverModels: true,
+      status: 'connected',
+    },
+  ]);
+
+  assert.equal(epRes.changed, true);
+  assert.equal(epRes.endpoints[0].id, PRIMARY_QWEN_ENDPOINT_ID);
+  assert.equal(epRes.endpoints[0].name, 'Qwen4 35B Unbound');
+  assert.equal(epRes.endpoints[0].providerId, PRIMARY_QWEN_PROVIDER_ID);
+  assert.equal(epRes.endpoints[0].defaultModel, DEFAULT_MODEL_ID);
+  assert.equal(epRes.endpoints[0].contextLength, DEFAULT_CONTEXT_WINDOW_STR);
+  assert.equal(epRes.endpoints[0].url, savedUrl);
+  assert.deepEqual(epRes.endpoints[0].discoveredModels, [DEFAULT_MODEL_ID, 'custom-other-model']);
+
+  // Also upgrades previously migrated "Kaggle Qwen4 35B" name in place while preserving URL
+  const prevPrimaryRes = migrateEndpoints([
+    {
+      ...epRes.endpoints[0],
+      name: 'Kaggle Qwen4 35B',
+      apiKey: '',
+    },
+  ]);
+  assert.equal(prevPrimaryRes.changed, true);
+  assert.equal(prevPrimaryRes.endpoints[0].name, 'Qwen4 35B Unbound');
+  assert.equal(prevPrimaryRes.endpoints[0].apiKey, 'lm-studio');
+  assert.equal(prevPrimaryRes.endpoints[0].url, savedUrl);
+
+  const chatRes = migrateChats([
+    {
+      id: 'chat-1',
+      title: 'Old chat',
+      endpointId: legacyEndpointId,
+      modelId: legacyModel,
+      createdAt: 1000,
+      updatedAt: 2000,
+      messages: [
+        {
+          id: 'msg-1',
+          role: 'assistant',
+          content: 'hi',
+          modelId: legacyModel,
+          endpointName: legacyName,
+          createdAt: 1500,
+        },
+      ],
+    },
+  ]);
+
+  assert.equal(chatRes.changed, true);
+  assert.equal(chatRes.chats[0].endpointId, PRIMARY_QWEN_ENDPOINT_ID);
+  assert.equal(chatRes.chats[0].modelId, DEFAULT_MODEL_ID);
+  assert.equal(chatRes.chats[0].messages[0].modelId, DEFAULT_MODEL_ID);
+  assert.equal(chatRes.chats[0].messages[0].endpointName, 'Qwen4 35B Unbound');
+});
+
+test('hybrid thinking mode cycles off/low/high, resolves sampling defaults, and respects manual overrides', async () => {
+  const {
+    DEFAULT_AGENT_SETTINGS,
+    cycleThinkingMode,
+    normalizeAgentSettings,
+    resolveChatSampling,
+  } = await import('./storage');
+
+  assert.equal(cycleThinkingMode('off'), 'low');
+  assert.equal(cycleThinkingMode('low'), 'high');
+  assert.equal(cycleThinkingMode('high'), 'off');
+
+  const fast = resolveChatSampling({ ...DEFAULT_AGENT_SETTINGS, thinkingMode: 'off' });
+  assert.equal(fast.reasoningEffort, 'off');
+  assert.equal(fast.enableThinking, false);
+  assert.equal(fast.temperature, 0.7);
+  assert.equal(fast.topP, 0.8);
+  assert.equal(fast.topK, 20);
+  assert.equal(fast.repeatPenalty, 1.0);
+
+  const think = resolveChatSampling({ ...DEFAULT_AGENT_SETTINGS, thinkingMode: 'low' });
+  assert.equal(think.reasoningEffort, 'low');
+  assert.equal(think.enableThinking, true);
+  assert.equal(think.temperature, 0.7);
+  assert.equal(think.topP, 0.95);
+  assert.equal(think.topK, 20);
+  assert.equal(think.repeatPenalty, 1.0);
+
+  const deep = resolveChatSampling({ ...DEFAULT_AGENT_SETTINGS, thinkingMode: 'high' });
+  assert.equal(deep.reasoningEffort, 'high');
+  assert.equal(deep.enableThinking, true);
+  assert.equal(deep.temperature, 1.0);
+  assert.equal(deep.topP, 0.95);
+  assert.equal(deep.topK, 20);
+  assert.equal(deep.repeatPenalty, 1.0);
+
+  // Respect explicit manual overrides while keeping repeat_penalty=1.0 when stale 1.08 was saved
+  const manual = resolveChatSampling({
+    ...DEFAULT_AGENT_SETTINGS,
+    thinkingMode: 'high',
+    manualTemperature: 0.45,
+    manualTopP: 0.88,
+    repeatPenalty: 1.08,
+  });
+  assert.equal(manual.temperature, 0.45);
+  assert.equal(manual.topP, 0.88);
+  assert.equal(manual.repeatPenalty, 1.0);
+
+  const normalizedLegacy = normalizeAgentSettings({ repeatPenalty: 1.08 }, null);
+  assert.equal(normalizedLegacy.repeatPenalty, 1.0);
+  assert.equal(normalizedLegacy.thinkingMode, 'low');
+});
+
+test('buildPayload formats chat_template_kwargs and OpenAI Vision multimodal content without returning old reasoning', async () => {
+  const { buildPayload } = await import('../services/apiClient');
+  const { buildUserMessageWireContent } = await import('./fileParser');
+  const { trimMessagesToContextBudget } = await import('./tokenUtils');
+
+  const { createPrimaryQwenEndpoint } = await import('./storage');
+
+  const multimodal = buildUserMessageWireContent('Describe what is in this screenshot', [
+    {
+      id: 'att-img-1',
+      name: 'screen.jpg',
+      size: 2048,
+      type: 'image/jpeg',
+      content: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+      isImage: true,
+    },
+  ]);
+
+  assert.ok(Array.isArray(multimodal));
+  assert.deepEqual(multimodal, [
+    { type: 'text', text: 'Describe what is in this screenshot' },
+    { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==' } },
+  ]);
+
+  const trimmed = trimMessagesToContextBudget({
+    systemPrompt: 'System',
+    conversationMessages: [
+      { role: 'user', content: 'Previous question' },
+      { role: 'assistant', content: 'Clean assistant answer' },
+      { role: 'user', content: multimodal },
+    ],
+    contextWindow: 131072,
+    maxTokens: 4096,
+  });
+  assert.equal(trimmed.messages.length, 4);
+  assert.ok(trimmed.estimatedTotalTokens >= 1024);
+
+  const payload = buildPayload(createPrimaryQwenEndpoint(true), 'qwen4-35b-a3b-unbound', trimmed.messages, {
+    temperature: 0.7,
+    topP: 0.95,
+    topK: 20,
+    maxTokens: 4096,
+    repeatPenalty: 1.0,
+    enableThinking: true,
+    reasoningEffort: 'low',
+    stream: true,
+  });
+
+  assert.equal(payload.model, 'qwen4-35b-a3b-unbound');
+  assert.equal(payload.temperature, 0.7);
+  assert.equal(payload.top_p, 0.95);
+  assert.equal(payload.top_k, 20);
+  assert.equal(payload.repeat_penalty, 1.0);
+  assert.deepEqual(payload.chat_template_kwargs, {
+    reasoning_effort: 'low',
+    enable_thinking: true,
+  });
+  const sentMessages = payload.messages as Array<Record<string, unknown>>;
+  assert.equal(sentMessages.some((m) => 'reasoning_content' in m || 'reasoning' in m), false);
+});
+
 

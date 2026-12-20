@@ -5,6 +5,8 @@ import type {
   ImageSizeOption,
   MemoryItem,
   MessageErrorInfo,
+  ThinkingMode,
+  WireMessageContent,
 } from '../types';
 import {
   buildChatUrl,
@@ -25,7 +27,7 @@ import {
   parseThinkTags,
 } from '../utils/streamParser';
 import { DEFAULT_BALANCED_ASSISTANT_PROMPT, resolveAgentSystemPrompt } from '../utils/storage';
-import { formatAttachmentsForPrompt } from '../utils/fileParser';
+import { buildUserMessageWireContent } from '../utils/fileParser';
 import {
   capOutputMaxTokens,
   parseContextWindow,
@@ -479,21 +481,31 @@ export function buildSystemContextPrompt(params: {
   return parts.join('\n\n');
 }
 
-type WireMessage = {
+export type WireMessage = {
   role: 'system' | 'user' | 'assistant';
-  content: string;
+  content: WireMessageContent;
 };
 
-interface PayloadOptions {
+export interface PayloadOptions {
   temperature: number;
   maxTokens: number;
   stream: boolean;
   topP?: number;
+  topK?: number;
   repeatPenalty?: number;
   enableThinking?: boolean;
+  reasoningEffort?: ThinkingMode;
 }
 
-function buildPayload(
+function wireContentToPlainText(content: WireMessageContent): string {
+  if (typeof content === 'string') return content;
+  return content
+    .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+    .map((p) => p.text)
+    .join('\n');
+}
+
+export function buildPayload(
   endpoint: CustomEndpoint,
   modelId: string,
   messages: WireMessage[],
@@ -504,7 +516,7 @@ function buildPayload(
   if (endpoint.apiMode === 'anthropic-messages') {
     const systemParts = messages
       .filter((m) => m.role === 'system')
-      .map((m) => m.content || '')
+      .map((m) => wireContentToPlainText(m.content))
       .join('\n\n');
     const nonSystem = messages
       .filter((m) => m.role !== 'system')
@@ -546,11 +558,26 @@ function buildPayload(
   if (typeof options.topP === 'number') {
     payload.top_p = options.topP;
   }
-  if (typeof options.repeatPenalty === 'number' && options.repeatPenalty !== 1.0) {
+  if (typeof options.topK === 'number') {
+    payload.top_k = options.topK;
+  }
+  if (typeof options.repeatPenalty === 'number') {
     payload.repeat_penalty = options.repeatPenalty;
   }
-  if (typeof options.enableThinking === 'boolean') {
-    payload.chat_template_kwargs = { enable_thinking: options.enableThinking };
+  if (
+    typeof options.enableThinking === 'boolean' ||
+    options.reasoningEffort !== undefined
+  ) {
+    const enableThinking =
+      typeof options.enableThinking === 'boolean'
+        ? options.enableThinking
+        : options.reasoningEffort !== 'off';
+    const reasoningEffort =
+      options.reasoningEffort ?? (enableThinking ? 'low' : 'off');
+    payload.chat_template_kwargs = {
+      reasoning_effort: reasoningEffort,
+      enable_thinking: enableThinking,
+    };
   }
 
   return payload;
@@ -566,13 +593,24 @@ async function runSingleCompletion(params: {
   temperature: number;
   maxTokens: number;
   enableThinking?: boolean;
+  reasoningEffort?: ThinkingMode;
   signal?: AbortSignal;
   timeoutMs?: number;
 }): Promise<
   | { ok: true; text: string }
   | { ok: false; aborted: boolean; error: MessageErrorInfo }
 > {
-  const { endpoint, modelId, messages, temperature, maxTokens, enableThinking, signal, timeoutMs = 25000 } = params;
+  const {
+    endpoint,
+    modelId,
+    messages,
+    temperature,
+    maxTokens,
+    enableThinking,
+    reasoningEffort,
+    signal,
+    timeoutMs = 25000,
+  } = params;
   const url = buildChatUrl(endpoint.url, endpoint.apiMode);
   if (!url) {
     return {
@@ -592,6 +630,9 @@ async function runSingleCompletion(params: {
     maxTokens,
     stream: false,
     enableThinking,
+    reasoningEffort:
+      reasoningEffort ??
+      (typeof enableThinking === 'boolean' ? (enableThinking ? 'low' : 'off') : undefined),
   });
 
   const controller = new AbortController();
@@ -905,7 +946,7 @@ export async function compactConversationHistory(params: {
 }
 
 /**
- * Parses 27B model JSON output into normalized LearnedMemoryOp records.
+ * Parses model JSON output into normalized LearnedMemoryOp records.
  * Handles both structured `{ action, category, content, replaces }` arrays and plain string arrays.
  */
 export function parseLearnedMemoryOperations(rawText: string): LearnedMemoryOp[] {
@@ -982,7 +1023,7 @@ export function parseLearnedMemoryOperations(rawText: string): LearnedMemoryOp[]
 
 /**
  * Self-Learn & Distill: extracts 0-3 high-signal enduring facts across all memory types
- * (`profile`, `preference`, `stack`, `project`, `rule`) in compact telegraphic form for 27B models,
+ * (`profile`, `preference`, `stack`, `project`, `rule`) in compact telegraphic form,
  * replacing/refining existing memories when preferences or corrections evolve.
  */
 export async function extractAndRefineMemories(params: {
@@ -1012,7 +1053,7 @@ export async function extractAndRefineMemories(params: {
       {
         role: 'system',
         content: [
-          'You maintain a compact long-term memory store for a 27B LLM.',
+          'You maintain a compact long-term memory store for an AI assistant.',
           'Extract 0 to 3 ONLY truly enduring, necessary facts across these categories:',
           '- "profile": identity, role, language, hardware/OS',
           '- "preference": response style, length, formatting, likes/dislikes',
@@ -1056,7 +1097,7 @@ export async function extractNewMemories(params: {
 }
 
 /**
- * Reduce & Refine Consolidation Pass for 27B Models:
+ * Reduce & Refine Consolidation Pass:
  * Compresses, merges duplicates, removes trivial/stale items, resolves contradictions,
  * and tightens wording into <= 14 ultra-necessary memories.
  */
@@ -1091,7 +1132,7 @@ export async function consolidateMemoriesWithModel(params: {
       {
         role: 'system',
         content: [
-          'Refine and compress these user memories for a 27B parameter model with limited context.',
+          'Refine and compress these user memories for concise prompt context.',
           'Tasks:',
           '1. Merge overlapping or duplicate memories into one sharper bullet.',
           '2. Remove trivial, temporary, or low-value facts; keep ONLY high-signal necessary facts.',
@@ -1157,9 +1198,11 @@ export interface StreamCallbacks {
 export interface StreamChatOptions {
   temperature: number;
   topP?: number;
+  topK?: number;
   maxTokens: number;
   repeatPenalty?: number;
   enableThinking?: boolean;
+  reasoningEffort?: ThinkingMode;
   systemPrompt?: string;
 }
 
@@ -1187,14 +1230,16 @@ export async function streamChatCompletion(
   }
 
   // Build clean outgoing history: ONLY clean role + final content (NEVER reasoning or <think> tags)
-  const conversationMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  const conversationMessages: Array<{ role: 'user' | 'assistant'; content: WireMessageContent }> = [];
   for (const m of history) {
     if (m.error) continue;
     if (m.role === 'user') {
       const base = m.promptUsed || m.content;
-      const withAttachments = formatAttachmentsForPrompt(base, m.attachments);
-      if (withAttachments.trim()) {
-        conversationMessages.push({ role: 'user', content: withAttachments });
+      const wireContent = buildUserMessageWireContent(base, m.attachments);
+      const hasContent =
+        typeof wireContent === 'string' ? wireContent.trim().length > 0 : wireContent.length > 0;
+      if (hasContent) {
+        conversationMessages.push({ role: 'user', content: wireContent });
       }
     } else {
       // Defensively strip any <think> blocks so old thinking tokens are NEVER re-sent
@@ -1214,7 +1259,14 @@ export async function streamChatCompletion(
     contextWindow,
     maxTokens: capOutputMaxTokens(options.maxTokens, contextWindow),
   });
-  const effectiveEnableThinking = options.enableThinking === true;
+  const effectiveEnableThinking =
+    typeof options.enableThinking === 'boolean'
+      ? options.enableThinking
+      : options.reasoningEffort !== undefined
+        ? options.reasoningEffort !== 'off'
+        : true;
+  const effectiveReasoningEffort: ThinkingMode =
+    options.reasoningEffort ?? (effectiveEnableThinking ? 'low' : 'off');
 
   let accumReasoningAcrossRounds = '';
   let forceMinimalPayload = false;
@@ -1231,13 +1283,19 @@ export async function streamChatCompletion(
         buildPayload(endpoint, modelId, wireMessages, {
           temperature: options.temperature,
           topP: minimal ? undefined : options.topP,
+          topK: minimal ? undefined : (options.topK ?? 20),
           maxTokens: safeMaxTokens,
-          repeatPenalty: minimal ? undefined : options.repeatPenalty,
+          repeatPenalty: minimal ? undefined : (options.repeatPenalty ?? 1.0),
           enableThinking: minimal
             ? undefined
             : forceDisableThinking
               ? false
               : effectiveEnableThinking,
+          reasoningEffort: minimal
+            ? undefined
+            : forceDisableThinking
+              ? 'off'
+              : effectiveReasoningEffort,
           stream: true,
         });
 
@@ -1248,7 +1306,7 @@ export async function streamChatCompletion(
         signal,
       });
 
-      // Automatic compatibility fallback if server rejects `chat_template_kwargs` or `repeat_penalty`
+      // Automatic compatibility fallback if server rejects `chat_template_kwargs`, `top_k`, or `repeat_penalty`
       if (
         !response.ok &&
         (response.status === 400 || response.status === 422) &&
@@ -1257,6 +1315,8 @@ export async function streamChatCompletion(
         const firstErrBody = await response.text().catch(() => '');
         const shouldRetryMinimal =
           typeof options.enableThinking === 'boolean' ||
+          options.reasoningEffort !== undefined ||
+          typeof options.topK === 'number' ||
           typeof options.repeatPenalty === 'number';
 
         if (shouldRetryMinimal) {
@@ -1444,7 +1504,7 @@ export async function streamChatCompletion(
         .filter(Boolean)
         .join('\n\n');
 
-      // Recovery: if a thinking model (e.g. Qwen3) spent its turn only inside <think>/reasoning_content
+      // Recovery: if a thinking model (e.g. Qwen4) spent its turn only inside <think>/reasoning_content
       // with empty final content, automatically perform one follow-up turn with thinking disabled.
       if (!finalParsed.content.trim() && finalReasoning && !retriedEmptyAfterThinking && round < MAX_ROUNDS - 1) {
         retriedEmptyAfterThinking = true;

@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUp,
+  Brain,
   Check,
   FileText,
+  ImagePlus,
   Loader2,
   Mic,
   MicOff,
@@ -17,6 +19,7 @@ import {
   Trash2,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   AgentModeSettings,
@@ -25,9 +28,17 @@ import type {
   PendingAgentPreview,
   PersonaProfile,
   SlashCommand,
+  ThinkingMode,
 } from '../types';
 import { computePromptSavings } from '../utils/streamParser';
-import { ACCEPTED_FILE_EXTENSIONS, parseAttachmentFile } from '../utils/fileParser';
+import {
+  ACCEPTED_FILE_EXTENSIONS,
+  ACCEPTED_IMAGE_EXTENSIONS,
+  isImageAttachment,
+  parseAttachmentFile,
+  parseImageFile,
+} from '../utils/fileParser';
+import { DEFAULT_THINKING_MODE, THINKING_MODE_CONFIGS, isValidThinkingMode } from '../utils/storage';
 import { formatTokenCount } from '../utils/tokenUtils';
 
 interface SpeechRecognitionLike {
@@ -50,6 +61,7 @@ interface ComposerProps {
   isRedesigning: boolean;
   agentSettings: AgentModeSettings;
   onSetAgentMode: (enabled: boolean, mode?: AgentModeType) => void;
+  onCycleThinkingMode: () => void;
   personas: PersonaProfile[];
   activePersonaId: string;
   onSelectPersona: (persona: PersonaProfile) => void;
@@ -77,6 +89,7 @@ export function Composer({
   isRedesigning,
   agentSettings,
   onSetAgentMode,
+  onCycleThinkingMode,
   personas,
   activePersonaId,
   onSelectPersona,
@@ -96,6 +109,7 @@ export function Composer({
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const toolsPopoverRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
@@ -244,6 +258,21 @@ export function Composer({
     }
   };
 
+  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).filter((f) => f.type.startsWith('image/'));
+    if (files.length === 0) return;
+    setParsingFile(true);
+    try {
+      const parsed = await Promise.all(files.slice(0, 4).map((f) => parseImageFile(f)));
+      setAttachments((prev) => [...prev, ...parsed].slice(0, 5));
+    } catch {
+      onToast('error', 'Failed to process one of the selected images.');
+    } finally {
+      setParsingFile(false);
+      e.target.value = '';
+    }
+  };
+
   const handleCreateCustomPersona = (e: React.FormEvent) => {
     e.preventDefault();
     if (!personaName.trim() || !personaPrompt.trim()) return;
@@ -251,7 +280,7 @@ export function Composer({
       name: personaName.trim(),
       description: personaDesc.trim() || 'Custom system persona',
       systemPrompt: personaPrompt.trim(),
-      temperature: 0.65,
+      temperature: 0.7,
       isBuiltin: false,
     });
     setPersonaName('');
@@ -310,6 +339,11 @@ export function Composer({
 
   const hasToolsOrAgentActive =
     agentSettings.enabled || Boolean(activePersona && activePersona.id !== 'persona-default');
+
+  const currentThinkingMode: ThinkingMode = isValidThinkingMode(agentSettings.thinkingMode)
+    ? agentSettings.thinkingMode
+    : DEFAULT_THINKING_MODE;
+  const thinkingConfig = THINKING_MODE_CONFIGS[currentThinkingMode];
 
   const tokenRatio = contextWindow > 0 ? estimatedTokens / contextWindow : 0;
   const highContextUsage = tokenRatio >= 0.7;
@@ -452,38 +486,72 @@ export function Composer({
               : 'border-[#DDE3EA] dark:border-[#333537]'
           }`}
         >
-          {/* Attached Files Chips above textarea */}
+          {/* Attached Files & Image Thumbnails above textarea */}
           {attachments.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 px-1 pb-1.5">
-              {attachments.map((att) => (
-                <span
-                  key={att.id}
-                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-white dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
-                >
-                  <FileText className="w-3.5 h-3.5 text-[#4285F4] shrink-0" />
-                  <span className="truncate max-w-[150px] font-mono text-[0.6875rem]">{att.name}</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAttachments((prev) => prev.filter((item) => item.id !== att.id))
-                    }
-                    aria-label={`Remove ${att.name}`}
-                    className="p-0.5 rounded-full text-[#5F6368] hover:text-rose-500 cursor-pointer"
+              {attachments.map((att) =>
+                isImageAttachment(att) ? (
+                  <span
+                    key={att.id}
+                    className="inline-flex items-center gap-1.5 pl-1 pr-1.5 py-1 rounded-xl bg-white dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
                   >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
+                    <img
+                      src={att.content}
+                      alt={att.name}
+                      className="w-7 h-7 rounded-lg object-cover shrink-0"
+                    />
+                    <span className="truncate max-w-[90px] font-mono text-[0.6875rem] hidden sm:inline">
+                      {att.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                      }
+                      aria-label={`Remove ${att.name}`}
+                      className="p-0.5 rounded-full text-[#5F6368] hover:text-rose-500 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ) : (
+                  <span
+                    key={att.id}
+                    className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-full bg-white dark:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-xs text-[#1F1F1F] dark:text-[#E3E3E3]"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[#4285F4] shrink-0" />
+                    <span className="truncate max-w-[150px] font-mono text-[0.6875rem]">{att.name}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                      }
+                      aria-label={`Remove ${att.name}`}
+                      className="p-0.5 rounded-full text-[#5F6368] hover:text-rose-500 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )
+              )}
             </div>
           )}
 
-          {/* Hidden File Input */}
+          {/* Hidden File & Image Inputs */}
           <input
             ref={fileInputRef}
             type="file"
             multiple
             accept={ACCEPTED_FILE_EXTENSIONS}
             onChange={handleFileChange}
+            className="hidden"
+          />
+          <input
+            ref={imageInputRef}
+            type="file"
+            multiple
+            accept={ACCEPTED_IMAGE_EXTENSIONS}
+            onChange={handleImageChange}
             className="hidden"
           />
 
@@ -504,12 +572,12 @@ export function Composer({
             />
           </div>
 
-          {/* Strictly Single-Row Bottom Toolbar (2 Left Icons + 2 Right Icons) */}
+          {/* Strictly Single-Row Bottom Toolbar */}
           <div
             data-testid="composer-toolbar"
             className="flex flex-nowrap items-center justify-between gap-2 pt-1.5"
           >
-            {/* Left Side: ONLY 2 compact icons (`+` Attach File and `Tools & Agent`) */}
+            {/* Left Side: Attach File, Attach Image, Tools & Agent, Thinking Mode pill */}
             <div className="flex flex-nowrap items-center gap-1 shrink-0">
               {/* 1. `+` Button (Direct File Attach) */}
               <button
@@ -530,7 +598,22 @@ export function Composer({
                 )}
               </button>
 
-              {/* 2. `Tools & Agent` Icon Button (Agent Mode + Personas / Profiles) */}
+              {/* 2. Subtle Image Upload Icon Button (Vision) */}
+              <button
+                type="button"
+                disabled={parsingFile}
+                onClick={() => {
+                  setToolsOpen(false);
+                  imageInputRef.current?.click();
+                }}
+                aria-label="Attach image"
+                title="Attach image for Vision analysis"
+                className="w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] disabled:opacity-50"
+              >
+                <ImagePlus className="w-4 h-4" />
+              </button>
+
+              {/* 3. `Tools & Agent` Icon Button (Agent Mode + Personas / Profiles) */}
               <div className="relative" ref={toolsPopoverRef}>
                 <button
                   type="button"
@@ -807,6 +890,31 @@ export function Composer({
                   )}
                 </AnimatePresence>
               </div>
+
+              {/* 4. Compact Hybrid Thinking Mode Pill (cycles Fast -> Think -> Deep) */}
+              <button
+                type="button"
+                data-testid="thinking-mode-toggle"
+                onClick={onCycleThinkingMode}
+                title={`${thinkingConfig.tooltip} (click to switch)`}
+                aria-label={`Thinking mode: ${thinkingConfig.label}. Click to cycle`}
+                className={`h-8 px-2.5 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+                  currentThinkingMode === 'off'
+                    ? 'border-[#DDE3EA] dark:border-[#333537] text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
+                    : currentThinkingMode === 'high'
+                      ? 'border-[#9B72CB]/45 bg-[#9B72CB]/12 text-[#7B4DB8] dark:text-[#C59EF7] hover:bg-[#9B72CB]/18'
+                      : 'border-[#4285F4]/35 bg-[#4285F4]/10 text-[#1A73E8] dark:text-[#8AB4F8] hover:bg-[#4285F4]/15'
+                }`}
+              >
+                {currentThinkingMode === 'off' ? (
+                  <Zap className="w-3.5 h-3.5 shrink-0" />
+                ) : currentThinkingMode === 'high' ? (
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Brain className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{thinkingConfig.label}</span>
+              </button>
             </div>
 
             {/* Right Side: ONLY 2 compact icons (Mic 32px + Send/Stop 36px) */}

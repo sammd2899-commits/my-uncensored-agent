@@ -11,7 +11,7 @@ export const MEMORY_CATEGORIES: MemoryCategory[] = [
   'rule',
 ];
 
-// Tuned specifically for ~27B parameter models (e.g. Qwen 3.8 27B) so persistent context
+// Tuned for high-precision parameter models (e.g. Qwen4 35B) so persistent context
 // stays sharp, non-contradictory, and compact without diluting instruction adherence.
 export const MEMORY_PROMPT_LIMITS = {
   MAX_ITEMS_PER_PROMPT: 14,
@@ -138,7 +138,7 @@ export function cleanMemoryFact(raw: string): string {
     .replace(/^(?:remember(?:\s+that)?|note(?:\s+that)?|fact|memory)\s*:\s*/i, '')
     .trim();
 
-  // Tighten verbose openings into telegraphic style for 27B token efficiency
+  // Tighten verbose openings into telegraphic style for token efficiency
   text = text
     .replace(/^(?:the\s+)?user\s+(?:explicitly\s+|strongly\s+)?prefers?\s+(?:to\s+)?/i, 'Prefers ')
     .replace(/^(?:the\s+)?user\s+(?:primarily\s+|currently\s+)?uses?\s+/i, 'Uses ')
@@ -333,7 +333,7 @@ export function shouldAutoConsolidateMemories(memories: MemoryItem[]): boolean {
 
 /**
  * Selects only the necessary, non-redundant memories that fit comfortably within
- * a 27B model's context budget:
+ * the model's context budget:
  * - Always prioritizes core behavioral rules/preferences/profile identity.
  * - Boosts stack & project facts relevant to the active prompt/topic.
  * - Drops excess low-relevance items from prompt injection while keeping them stored.
@@ -370,7 +370,7 @@ export function selectMemoriesForPrompt(
     const cat = normalizeMemoryCategory(m.category);
     let score = 0;
 
-    // Core personality/rules/profile instructions stay highest priority for consistent 27B behavior
+    // Core personality/rules/profile instructions stay highest priority for consistent behavior
     if (cat === 'rule') score += 55;
     else if (cat === 'preference') score += 50;
     else if (cat === 'profile') score += 40;
@@ -408,7 +408,7 @@ export function selectMemoriesForPrompt(
     tokenCount += itemTokens;
   }
 
-  // Group nicely by category order for clean 27B comprehension
+  // Group nicely by category order for clean model comprehension
   const catOrder: Record<MemoryCategory, number> = {
     profile: 0,
     preference: 1,

@@ -18,7 +18,7 @@ const STARTER_PROMPTS: StarterPrompt[] = [
   {
     label: 'Benchmark quantization trade-offs',
     prompt:
-      'Compare Q4_K_M, Q5_K_M, and Q8_0 GGUF quantization for a 27B parameter model running on dual Kaggle T4 GPUs in llama.cpp—cover VRAM fit, tokens/sec, and coding accuracy.',
+      'Compare Q4_K_M, Q5_K_M, and Q8_0 GGUF quantization for a 35B-A3B MoE model running on dual Kaggle T4 GPUs in llama.cpp—cover VRAM fit, tokens/sec, and coding accuracy.',
     icon: Cpu,
   },
   {

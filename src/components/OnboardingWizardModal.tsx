@@ -32,9 +32,9 @@ export function OnboardingWizardModal({
 }: OnboardingWizardModalProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [path, setPath] = useState<SetupPath>('kaggle');
-  const [name, setName] = useState('Kaggle Qwen 27B');
+  const [name, setName] = useState('Kaggle Qwen4 35B');
   const [url, setUrl] = useState('');
-  const [modelId, setModelId] = useState('huihui-qwen3.8-27b');
+  const [modelId, setModelId] = useState('qwen4-35b-a3b-unbound');
   const [apiKey, setApiKey] = useState('lm-studio');
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,8 +44,8 @@ export function OnboardingWizardModal({
     setPath(nextPath);
     setError(null);
     if (nextPath === 'kaggle') {
-      setName('Kaggle Qwen 27B');
-      setModelId('huihui-qwen3.8-27b');
+      setName('Kaggle Qwen4 35B');
+      setModelId('qwen4-35b-a3b-unbound');
       setApiKey('lm-studio');
     } else {
       setName('OpenRouter / Custom API');
@@ -80,7 +80,7 @@ export function OnboardingWizardModal({
 
     const discovered = result.models || [];
     const resolvedModel = modelId.trim() || discovered[0] || '';
-    const displayName = name.trim() || (path === 'kaggle' ? 'Kaggle Qwen 27B' : 'Custom Endpoint');
+    const displayName = name.trim() || (path === 'kaggle' ? 'Kaggle Qwen4 35B' : 'Custom Endpoint');
     const providerId = slugifyProviderId(displayName) || 'custom-endpoint';
 
     const saved: CustomEndpoint = {
@@ -91,7 +91,7 @@ export function OnboardingWizardModal({
       apiMode: 'chat-completions',
       defaultModel: resolvedModel,
       discoveredModels: Array.from(new Set([...discovered, ...(resolvedModel ? [resolvedModel] : [])])),
-      contextLength: path === 'kaggle' ? '32768' : 'Auto',
+      contextLength: path === 'kaggle' ? '131072' : 'Auto',
       apiKey: apiKey.trim(),
       useForNewChats: true,
       isFallback: false,
@@ -120,7 +120,7 @@ export function OnboardingWizardModal({
       apiMode: 'chat-completions',
       defaultModel: trimmedModel,
       discoveredModels: trimmedModel ? [trimmedModel] : [],
-      contextLength: path === 'kaggle' ? '32768' : 'Auto',
+      contextLength: path === 'kaggle' ? '131072' : 'Auto',
       apiKey: apiKey.trim(),
       useForNewChats: true,
       isFallback: false,
@@ -216,10 +216,10 @@ export function OnboardingWizardModal({
                             </div>
                             <div>
                               <div className="text-sm font-semibold text-[#E3E3E3]">
-                                Kaggle Free GPU (Qwen 27B)
+                                Kaggle Free GPU (Qwen4 35B)
                               </div>
                               <p className="text-xs text-[#9AA0A6] mt-0.5">
-                                Run a 27B model free on dual T4 GPUs via Ngrok with our 4-step guide.
+                                Run a 35B-A3B MoE model free on dual T4 GPUs via Ngrok with our 6-step guide.
                               </p>
                             </div>
                           </div>
@@ -338,7 +338,7 @@ export function OnboardingWizardModal({
                             type="text"
                             value={modelId}
                             onChange={(e) => setModelId(e.target.value)}
-                            placeholder="huihui-qwen3.8-27b"
+                            placeholder="qwen4-35b-a3b-unbound"
                             className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-[#333537] text-sm font-mono text-[#E3E3E3] placeholder:text-[#9AA0A6]/50 focus:outline-none focus:border-[#4285F4]"
                           />
                         </div>
