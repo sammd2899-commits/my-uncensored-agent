@@ -32,6 +32,7 @@ import {
   BUILTIN_PERSONAS,
   BUILTIN_SLASH_COMMANDS,
   DEFAULT_AGENT_SETTINGS,
+  DEFAULT_APPEARANCE,
   DEFAULT_LICENSE_STATE,
   DEFAULT_SECURITY_SETTINGS,
   DEFAULT_THINKING_MODE,
@@ -69,6 +70,7 @@ import {
   migrateChats,
   migrateEndpoints,
   normalizeAgentSettings,
+  purgeLegacyGlobalStorageKeys,
   resolveChatSampling,
   saveActiveChatId,
   saveActivePersonaId,
@@ -86,6 +88,8 @@ import {
   saveSlashCommands,
   saveToolSettings,
   saveUsageStats,
+  setActiveStorageUserId,
+  setStorageSupabaseMode,
 } from './utils/storage';
 import {
   EMPTY_USAGE_STATS,
@@ -114,9 +118,13 @@ import {
   streamChatCompletion,
 } from './services/apiClient';
 import {
+  clearImageMemoryCache,
+  clearUserGeneratedImages,
   deleteGeneratedImage,
   formatGeneratedImageMarker,
   saveGeneratedImage,
+  setActiveImageStoreUserId,
+  setImageStoreSupabaseMode,
 } from './utils/imageStore';
 import {
   deleteChatFromSupabase,
@@ -166,31 +174,68 @@ function createId(prefix: string): string {
 }
 
 export default function App() {
-  // Persistent State (localStorage + optional Supabase Cloud Sync)
-  const [endpoints, setEndpoints] = useState<CustomEndpoint[]>(() => loadEndpoints());
-  const [folders, setFolders] = useState<ChatFolder[]>(() => loadFolders());
-  const [chats, setChats] = useState<ChatSession[]>(() => loadChats());
+  // Read Supabase credentials exclusively from build-time env vars (never localStorage or UI)
+  const supabaseConfig = useMemo(() => loadSupabaseConfig(), []);
+  const supabaseEnabled = isSupabaseConfigured(supabaseConfig);
+
+  // Enforce strict namespace mode before reading any local storage or IndexedDB records
+  useMemo(() => {
+    setStorageSupabaseMode(supabaseEnabled);
+    setImageStoreSupabaseMode(supabaseEnabled);
+    if (supabaseEnabled) {
+      purgeLegacyGlobalStorageKeys();
+    }
+  }, [supabaseEnabled]);
+
+  // Persistent State: in Supabase mode, start strictly empty until getSession() confirms a user
+  const [endpoints, setEndpoints] = useState<CustomEndpoint[]>(() =>
+    supabaseEnabled ? createDefaultEndpoints() : loadEndpoints()
+  );
+  const [folders, setFolders] = useState<ChatFolder[]>(() =>
+    supabaseEnabled ? BUILTIN_FOLDERS : loadFolders()
+  );
+  const [chats, setChats] = useState<ChatSession[]>(() =>
+    supabaseEnabled ? [] : loadChats()
+  );
   const [activeChatId, setActiveChatId] = useState<string | null>(() => {
+    if (supabaseEnabled) return null;
     const savedId = loadActiveChatId();
     const loadedChats = loadChats();
     if (savedId && loadedChats.some((c) => c.id === savedId)) return savedId;
     return null;
   });
-  const [memories, setMemories] = useState<MemoryItem[]>(() => loadMemories());
-  const [personas, setPersonas] = useState<PersonaProfile[]>(() => loadPersonas());
-  const [activePersonaId, setActivePersonaId] = useState<string>(() => loadActivePersonaId());
-  const [slashCommands, setSlashCommands] = useState<SlashCommand[]>(() => loadSlashCommands());
-  const [agentSettings, setAgentSettings] = useState<AgentModeSettings>(() => loadAgentSettings());
-  const [appearance, setAppearance] = useState<AppearanceSettings>(() => loadAppearance());
-  const [toolSettings, setToolSettings] = useState<ToolSettings>(() => loadToolSettings());
-  // Read Supabase credentials exclusively from build-time env vars (never localStorage or UI)
-  const supabaseConfig = useMemo(() => loadSupabaseConfig(), []);
-  const supabaseEnabled = isSupabaseConfigured(supabaseConfig);
-  const [securitySettings, setSecuritySettings] = useState<SecuritySettings>(() => loadSecuritySettings());
-  const [usageStats, setUsageStats] = useState<UsageStats>(() => loadUsageStats());
-  const [license, setLicense] = useState<LicenseState>(() => loadLicenseState());
+  const [memories, setMemories] = useState<MemoryItem[]>(() =>
+    supabaseEnabled ? [] : loadMemories()
+  );
+  const [personas, setPersonas] = useState<PersonaProfile[]>(() =>
+    supabaseEnabled ? BUILTIN_PERSONAS : loadPersonas()
+  );
+  const [activePersonaId, setActivePersonaId] = useState<string>(() =>
+    supabaseEnabled ? 'persona-default' : loadActivePersonaId()
+  );
+  const [slashCommands, setSlashCommands] = useState<SlashCommand[]>(() =>
+    supabaseEnabled ? BUILTIN_SLASH_COMMANDS : loadSlashCommands()
+  );
+  const [agentSettings, setAgentSettings] = useState<AgentModeSettings>(() =>
+    supabaseEnabled ? DEFAULT_AGENT_SETTINGS : loadAgentSettings()
+  );
+  const [appearance, setAppearance] = useState<AppearanceSettings>(() =>
+    supabaseEnabled ? DEFAULT_APPEARANCE : loadAppearance()
+  );
+  const [toolSettings, setToolSettings] = useState<ToolSettings>(() =>
+    supabaseEnabled ? DEFAULT_TOOL_SETTINGS : loadToolSettings()
+  );
+  const [securitySettings, setSecuritySettings] = useState<SecuritySettings>(() =>
+    supabaseEnabled ? DEFAULT_SECURITY_SETTINGS : loadSecuritySettings()
+  );
+  const [usageStats, setUsageStats] = useState<UsageStats>(() =>
+    supabaseEnabled ? { ...EMPTY_USAGE_STATS } : loadUsageStats()
+  );
+  const [license, setLicense] = useState<LicenseState>(() =>
+    supabaseEnabled ? { ...DEFAULT_LICENSE_STATE } : loadLicenseState()
+  );
   const [onboardingCompleted, setOnboardingCompleted] = useState<boolean>(() =>
-    loadOnboardingCompleted()
+    supabaseEnabled ? false : loadOnboardingCompleted()
   );
   const [onboardingOpen, setOnboardingOpen] = useState(false);
 
@@ -223,6 +268,7 @@ export default function App() {
 
   // Ephemeral UI State
   const [isLocked, setIsLocked] = useState<boolean>(() => {
+    if (supabaseEnabled) return false;
     const sec = loadSecuritySettings();
     return Boolean(sec.pinEnabled && sec.pinHash && sec.pinSalt);
   });
@@ -276,53 +322,99 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Persist to localStorage ONLY when local mode OR after the signed-in user's cloud state has hydrated
+  const activeUserId = supabaseEnabled ? authUser?.id ?? null : null;
+  const authUserIdRef = useRef<string | null>(authUser?.id ?? null);
+  authUserIdRef.current = authUser?.id ?? null;
+
+  // Persist strictly to user-namespaced localStorage ONLY when local mode OR after the signed-in user hydrates
   const canPersistLocally =
     !sharedChatId && (!supabaseEnabled || Boolean(authUser?.id && hydratedUserId === authUser.id));
   useEffect(() => {
-    if (canPersistLocally) saveEndpoints(endpoints);
-  }, [canPersistLocally, endpoints]);
+    if (canPersistLocally) saveEndpoints(endpoints, activeUserId);
+  }, [canPersistLocally, endpoints, activeUserId]);
   useEffect(() => {
-    if (canPersistLocally) saveFolders(folders);
-  }, [canPersistLocally, folders]);
+    if (canPersistLocally) saveFolders(folders, activeUserId);
+  }, [canPersistLocally, folders, activeUserId]);
   useEffect(() => {
-    if (canPersistLocally) saveChats(chats);
-  }, [canPersistLocally, chats]);
+    if (canPersistLocally) saveChats(chats, activeUserId);
+  }, [canPersistLocally, chats, activeUserId]);
   useEffect(() => {
-    if (canPersistLocally) saveActiveChatId(activeChatId);
-  }, [canPersistLocally, activeChatId]);
+    if (canPersistLocally) saveActiveChatId(activeChatId, activeUserId);
+  }, [canPersistLocally, activeChatId, activeUserId]);
   useEffect(() => {
-    if (canPersistLocally) saveMemories(memories);
-  }, [canPersistLocally, memories]);
+    if (canPersistLocally) saveMemories(memories, activeUserId);
+  }, [canPersistLocally, memories, activeUserId]);
   useEffect(() => {
-    if (canPersistLocally) savePersonas(personas);
-  }, [canPersistLocally, personas]);
+    if (canPersistLocally) savePersonas(personas, activeUserId);
+  }, [canPersistLocally, personas, activeUserId]);
   useEffect(() => {
-    if (canPersistLocally) saveActivePersonaId(activePersonaId);
-  }, [canPersistLocally, activePersonaId]);
+    if (canPersistLocally) saveActivePersonaId(activePersonaId, activeUserId);
+  }, [canPersistLocally, activePersonaId, activeUserId]);
   useEffect(() => {
-    if (canPersistLocally) saveSlashCommands(slashCommands);
-  }, [canPersistLocally, slashCommands]);
+    if (canPersistLocally) saveSlashCommands(slashCommands, activeUserId);
+  }, [canPersistLocally, slashCommands, activeUserId]);
   useEffect(() => {
-    if (canPersistLocally) saveAgentSettings(agentSettings);
-  }, [canPersistLocally, agentSettings]);
-  useEffect(() => saveAppearance(appearance), [appearance]);
+    if (canPersistLocally) saveAgentSettings(agentSettings, activeUserId);
+  }, [canPersistLocally, agentSettings, activeUserId]);
   useEffect(() => {
-    if (canPersistLocally) saveToolSettings(toolSettings);
-  }, [canPersistLocally, toolSettings]);
+    if (canPersistLocally) saveAppearance(appearance, activeUserId);
+  }, [canPersistLocally, appearance, activeUserId]);
   useEffect(() => {
-    if (canPersistLocally) saveSecuritySettings(securitySettings);
-  }, [canPersistLocally, securitySettings]);
+    if (canPersistLocally) saveToolSettings(toolSettings, activeUserId);
+  }, [canPersistLocally, toolSettings, activeUserId]);
   useEffect(() => {
-    if (canPersistLocally) saveUsageStats(usageStats);
-  }, [canPersistLocally, usageStats]);
+    if (canPersistLocally) saveSecuritySettings(securitySettings, activeUserId);
+  }, [canPersistLocally, securitySettings, activeUserId]);
   useEffect(() => {
-    if (canPersistLocally) saveLicenseState(license);
-  }, [canPersistLocally, license]);
+    if (canPersistLocally) saveUsageStats(usageStats, activeUserId);
+  }, [canPersistLocally, usageStats, activeUserId]);
+  useEffect(() => {
+    if (canPersistLocally) saveLicenseState(license, activeUserId);
+  }, [canPersistLocally, license, activeUserId]);
 
   useEffect(() => {
-    if (canPersistLocally) saveOnboardingCompleted(onboardingCompleted);
-  }, [canPersistLocally, onboardingCompleted]);
+    if (canPersistLocally) saveOnboardingCompleted(onboardingCompleted, activeUserId);
+  }, [canPersistLocally, onboardingCompleted, activeUserId]);
+
+  const resetInMemoryUserState = useCallback(() => {
+    hydratedUserIdRef.current = null;
+    machiavelliLoadedRef.current = false;
+    setHydratedUserId(null);
+    setActiveStorageUserId(null);
+    setActiveImageStoreUserId(null);
+    clearImageMemoryCache();
+
+    const freshDefaults = createDefaultEndpoints();
+    setEndpoints(freshDefaults);
+    setSelectedEndpointId(freshDefaults[0]?.id ?? '');
+    setSelectedModelId(freshDefaults[0]?.defaultModel ?? '');
+    setFolders(BUILTIN_FOLDERS);
+    setChats([]);
+    setActiveChatId(null);
+    setMemories([]);
+    setPersonas(BUILTIN_PERSONAS);
+    setActivePersonaId('persona-default');
+    setSlashCommands(BUILTIN_SLASH_COMMANDS);
+    setAgentSettings(DEFAULT_AGENT_SETTINGS);
+    setAppearance(DEFAULT_APPEARANCE);
+    setToolSettings(DEFAULT_TOOL_SETTINGS);
+    setSecuritySettings(DEFAULT_SECURITY_SETTINGS);
+    setUsageStats({ ...EMPTY_USAGE_STATS });
+    const resetLic = { ...DEFAULT_LICENSE_STATE };
+    licenseRef.current = resetLic;
+    setLicense(resetLic);
+    setOnboardingCompleted(false);
+    setIsLocked(false);
+    setPendingFolderId(null);
+    setPendingPreview(null);
+    setActiveArtifact(null);
+    setInputValue('');
+    setLastSuccessAt(null);
+    setStreamingByChat({});
+    setRedesigningByChat({});
+    setIsCompacting(false);
+    setIsConsolidatingMemories(false);
+  }, []);
 
   // Apply Dark / Light theme class and universal font scale to <html>
   useEffect(() => {
@@ -362,19 +454,43 @@ export default function App() {
       if (resolved.authError) setInitialAuthError(resolved.authError);
       if (resolved.authNotice) setInitialAuthNotice(resolved.authNotice);
       if (resolved.isPasswordRecovery) setIsPasswordRecovery(true);
+      if (resolved.user?.id) {
+        setActiveStorageUserId(resolved.user.id);
+        setActiveImageStoreUserId(resolved.user.id);
+      } else {
+        setActiveStorageUserId(null);
+        setActiveImageStoreUserId(null);
+        clearImageMemoryCache();
+      }
       setAuthUser(resolved.user);
       setAuthLoading(false);
     })();
     const unsubscribe = subscribeToAuthChanges(supabaseConfig, (user, event) => {
       if (!mounted) return;
+      const prevId = authUserIdRef.current;
+      const nextId = user?.id ?? null;
+      const switchedAccount = Boolean(prevId && prevId !== nextId);
+
       if (event === 'PASSWORD_RECOVERY') {
         setIsPasswordRecovery(true);
-      } else if (event === 'SIGNED_OUT') {
-        hydratedUserIdRef.current = null;
-        machiavelliLoadedRef.current = false;
-        setHydratedUserId(null);
-        setIsPasswordRecovery(false);
+      } else if (event === 'SIGNED_OUT' || switchedAccount) {
+        if (prevId) {
+          clearLocalUserData(prevId);
+          void clearUserGeneratedImages(prevId);
+        } else {
+          purgeLegacyGlobalStorageKeys();
+        }
+        resetInMemoryUserState();
+        if (event === 'SIGNED_OUT') {
+          setIsPasswordRecovery(false);
+        }
       }
+
+      if (nextId) {
+        setActiveStorageUserId(nextId);
+        setActiveImageStoreUserId(nextId);
+      }
+
       setAuthUser((prev) =>
         prev?.id === user?.id && prev?.email === user?.email ? prev : user
       );
@@ -384,7 +500,7 @@ export default function App() {
       mounted = false;
       unsubscribe();
     };
-  }, [supabaseEnabled, supabaseConfig, sharedChatId]);
+  }, [supabaseEnabled, supabaseConfig, sharedChatId, resetInMemoryUserState]);
 
   // Strict per-user pull from Supabase whenever an authenticated user signs in
   useEffect(() => {
@@ -394,28 +510,18 @@ export default function App() {
     let cancelled = false;
     machiavelliLoadedRef.current = false;
 
-    // Prevent stale localStorage or PIN lock from a previous account leaking into a new account
+    // Prevent stale localStorage, IndexedDB images, or PIN lock from a previous account leaking into a new account
     const prevUserId = loadLastAuthUserId();
     const isDifferentUser = Boolean(prevUserId && prevUserId !== authUser.id);
     if (isDifferentUser) {
-      clearLocalUserData();
-      setChats([]);
-      setActiveChatId(null);
-      setMemories([]);
-      setEndpoints(createDefaultEndpoints());
-      setFolders(BUILTIN_FOLDERS);
-      setPersonas(BUILTIN_PERSONAS);
-      setSlashCommands(BUILTIN_SLASH_COMMANDS);
-      setAgentSettings(DEFAULT_AGENT_SETTINGS);
-      setToolSettings(DEFAULT_TOOL_SETTINGS);
-      setSecuritySettings(DEFAULT_SECURITY_SETTINGS);
-      setUsageStats({ ...EMPTY_USAGE_STATS });
-      const resetLic = { ...DEFAULT_LICENSE_STATE };
-      licenseRef.current = resetLic;
-      setLicense(resetLic);
-      setOnboardingCompleted(false);
-      setIsLocked(false);
+      clearLocalUserData(prevUserId);
+      void clearUserGeneratedImages(prevUserId);
+      resetInMemoryUserState();
+    } else {
+      purgeLegacyGlobalStorageKeys();
     }
+    setActiveStorageUserId(authUser.id);
+    setActiveImageStoreUserId(authUser.id);
     saveLastAuthUserId(authUser.id);
 
     void (async () => {
@@ -1370,7 +1476,8 @@ export default function App() {
       ) {
         const fetched = await fetchPersonaPromptFromSupabase(
           supabaseConfig,
-          MACHIAVELLI_PERSONA_ID
+          MACHIAVELLI_PERSONA_ID,
+          authUser?.id
         );
         if (fetched.ok) {
           effectivePersonaPrompt = fetched.systemPrompt;
@@ -2586,10 +2693,11 @@ export default function App() {
   };
 
   const handleLoadMachiavelliPrompt = useCallback(async (): Promise<void> => {
-    if (!supabaseEnabled) return;
+    if (!supabaseEnabled || !authUser?.id) return;
     const res = await fetchPersonaPromptFromSupabase(
       supabaseConfig,
-      MACHIAVELLI_PERSONA_ID
+      MACHIAVELLI_PERSONA_ID,
+      authUser.id
     );
     if (!res.ok) return;
     machiavelliLoadedRef.current = true;
@@ -2598,7 +2706,7 @@ export default function App() {
         p.id === MACHIAVELLI_PERSONA_ID ? { ...p, systemPrompt: res.systemPrompt } : p
       )
     );
-  }, [supabaseEnabled, supabaseConfig]);
+  }, [supabaseEnabled, supabaseConfig, authUser?.id]);
 
   const handleSelectPersona = (persona: PersonaProfile) => {
     setActivePersonaId(persona.id);
@@ -2683,31 +2791,18 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    const departingUserId = authUser?.id ?? null;
     stopAllStreaming();
     setSettingsOpen(false);
     setOnboardingOpen(false);
     await signOutFromSupabase(supabaseConfig);
-    clearLocalUserData();
-    hydratedUserIdRef.current = null;
-    machiavelliLoadedRef.current = false;
-    setHydratedUserId(null);
+    clearLocalUserData(departingUserId);
+    await clearUserGeneratedImages(departingUserId);
+    resetInMemoryUserState();
     setInitialAuthError(null);
     setInitialAuthNotice(null);
     setIsPasswordRecovery(false);
     setAuthUser(null);
-    setChats([]);
-    setActiveChatId(null);
-    setMemories([]);
-    setEndpoints(createDefaultEndpoints());
-    setFolders(BUILTIN_FOLDERS);
-    setPersonas(BUILTIN_PERSONAS);
-    setSlashCommands(BUILTIN_SLASH_COMMANDS);
-    setUsageStats({ ...EMPTY_USAGE_STATS });
-    const resetLic = { ...DEFAULT_LICENSE_STATE };
-    licenseRef.current = resetLic;
-    setLicense(resetLic);
-    setOnboardingCompleted(false);
-    setIsLocked(false);
     addToast('info', 'Signed out cleanly.');
   };
 
@@ -2721,14 +2816,14 @@ export default function App() {
       };
       licenseRef.current = next;
       setLicense(next);
-      if (canPersistLocally || !supabaseEnabled) {
-        saveLicenseState(next);
+      if (canPersistLocally) {
+        saveLicenseState(next, activeUserId);
       }
       if (supabaseEnabled && authUser?.id && prev.unlocked !== next.unlocked) {
         void pushLicenseToSupabase(supabaseConfig, authUser.id, next).catch(() => {});
       }
     },
-    [canPersistLocally, supabaseEnabled, supabaseConfig, authUser?.id]
+    [canPersistLocally, activeUserId, supabaseEnabled, supabaseConfig, authUser?.id]
   );
 
   const handleTogglePaymentMode = useCallback(
@@ -2753,8 +2848,8 @@ export default function App() {
       };
       licenseRef.current = nextLicense;
       setLicense(nextLicense);
-      if (canPersistLocally || !supabaseEnabled) {
-        saveLicenseState(nextLicense);
+      if (canPersistLocally) {
+        saveLicenseState(nextLicense, activeUserId);
       }
       if (supabaseEnabled && authUser?.id) {
         void pushLicenseToSupabase(supabaseConfig, authUser.id, nextLicense).then((res) => {
@@ -2822,8 +2917,14 @@ export default function App() {
   };
 
   const handleImportBackup = (data: BackupPayload) => {
+    // Strip share metadata from imported backups so they never claim another user's public share link
+    const sanitizedChats = data.chats.map(({ shareId: _s, isPublic: _p, ...rest }) => ({
+      ...rest,
+      shareId: null,
+      isPublic: false,
+    }));
     setEndpoints(data.endpoints);
-    setChats(data.chats);
+    setChats(sanitizedChats);
     if (data.folders) setFolders(data.folders);
     if (data.memories) setMemories(data.memories);
     if (data.personas) {
@@ -2833,7 +2934,7 @@ export default function App() {
     setAgentSettings(normalizeAgentSettings(data.agentSettings));
     setAppearance(data.appearance);
     if (data.toolSettings) setToolSettings(data.toolSettings);
-    setActiveChatId(data.chats[0]?.id ?? null);
+    setActiveChatId(sanitizedChats[0]?.id ?? null);
     const nextEp = data.endpoints.find((e) => e.useForNewChats) ?? data.endpoints[0];
     if (nextEp) {
       setSelectedEndpointId(nextEp.id);
@@ -3205,6 +3306,7 @@ export default function App() {
           stopAllStreaming();
           setChats([]);
           setActiveChatId(null);
+          void clearUserGeneratedImages(activeUserId);
         }}
         onToast={addToast}
       />

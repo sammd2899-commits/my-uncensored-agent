@@ -43,6 +43,80 @@ export const STORAGE_KEYS = {
   LAST_AUTH_USER_ID: 'lumina_last_auth_user_id_v1',
 } as const;
 
+const SCOPED_KEY_SUFFIX: Record<string, string> = {
+  [STORAGE_KEYS.ENDPOINTS]: 'endpoints',
+  [STORAGE_KEYS.CHATS]: 'chats',
+  [STORAGE_KEYS.ACTIVE_CHAT_ID]: 'active_chat',
+  [STORAGE_KEYS.AGENT_SETTINGS]: 'agent_settings',
+  [STORAGE_KEYS.THINKING_MODE]: 'thinking_mode',
+  [STORAGE_KEYS.APPEARANCE]: 'appearance',
+  [STORAGE_KEYS.FOLDERS]: 'folders',
+  [STORAGE_KEYS.MEMORIES]: 'memories',
+  [STORAGE_KEYS.PERSONAS]: 'personas',
+  [STORAGE_KEYS.ACTIVE_PERSONA_ID]: 'active_persona',
+  [STORAGE_KEYS.SLASH_COMMANDS]: 'slash_commands',
+  [STORAGE_KEYS.TOOL_SETTINGS]: 'tool_settings',
+  [STORAGE_KEYS.SECURITY_SETTINGS]: 'security_settings',
+  [STORAGE_KEYS.USAGE_STATS]: 'usage_stats',
+  [STORAGE_KEYS.ONBOARDING_COMPLETED]: 'onboarding',
+  [STORAGE_KEYS.LICENSE]: 'license',
+};
+
+const LEGACY_GLOBAL_KEYS: string[] = [
+  STORAGE_KEYS.ENDPOINTS,
+  STORAGE_KEYS.CHATS,
+  STORAGE_KEYS.ACTIVE_CHAT_ID,
+  STORAGE_KEYS.AGENT_SETTINGS,
+  STORAGE_KEYS.THINKING_MODE,
+  STORAGE_KEYS.APPEARANCE,
+  STORAGE_KEYS.FOLDERS,
+  STORAGE_KEYS.MEMORIES,
+  STORAGE_KEYS.PERSONAS,
+  STORAGE_KEYS.ACTIVE_PERSONA_ID,
+  STORAGE_KEYS.SLASH_COMMANDS,
+  STORAGE_KEYS.TOOL_SETTINGS,
+  STORAGE_KEYS.SECURITY_SETTINGS,
+  STORAGE_KEYS.USAGE_STATS,
+  STORAGE_KEYS.ONBOARDING_COMPLETED,
+  STORAGE_KEYS.LICENSE,
+  STORAGE_KEYS.LAST_AUTH_USER_ID,
+  'lumina_supabase_config_v1',
+  'lumina_billing_inr_v1',
+];
+
+let activeStorageUserId: string | null = null;
+let storageSupabaseMode = false;
+
+export function setStorageSupabaseMode(enabled: boolean): void {
+  storageSupabaseMode = enabled;
+}
+
+export function setActiveStorageUserId(userId: string | null): void {
+  const cleaned = typeof userId === 'string' ? userId.trim() : '';
+  activeStorageUserId = cleaned || null;
+}
+
+export function getActiveStorageUserId(): string | null {
+  return activeStorageUserId;
+}
+
+/**
+ * Returns a strict user-namespaced localStorage key: `lumina:<userId>:<suffix>`.
+ * In Supabase multi-user mode without an active user ID, returns `null` so personal
+ * data is never read from or written to an un-namespaced global key.
+ */
+export function getScopedStorageKey(baseKey: string, userId?: string | null): string | null {
+  const suffix = SCOPED_KEY_SUFFIX[baseKey] ?? baseKey.replace(/^lumina_|_v\d+$/g, '');
+  const resolved = userId === undefined ? activeStorageUserId : userId?.trim() || null;
+  if (resolved) {
+    return `lumina:${resolved}:${suffix}`;
+  }
+  if (storageSupabaseMode) {
+    return null;
+  }
+  return `lumina:local:${suffix}`;
+}
+
 const LEGACY_AGENT_SYSTEM_PROMPTS = new Set([
   "Rewrite the user's message into a concise, clear, efficient prompt. Return ONLY the rewritten prompt text with no quotes, no preamble, and no explanation.",
   "Rewrite the user's message into a clear, efficient prompt that preserves all user intent, nuance, and any explicit length or format instructions (such as 'short answer', 'detailed answer', 'in 2 sentences', or word counts). Return ONLY the rewritten prompt text with no quotes, no preamble, and no explanation.",
@@ -639,9 +713,11 @@ export function ensureDefaultEndpoints(
   return next;
 }
 
-function safeReadJson<T>(key: string, fallback: T): T {
+function safeReadJson<T>(key: string, fallback: T, userId?: string | null): T {
+  const scopedKey = getScopedStorageKey(key, userId);
+  if (!scopedKey || typeof window === 'undefined' || !window.localStorage) return fallback;
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = window.localStorage.getItem(scopedKey);
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -649,19 +725,49 @@ function safeReadJson<T>(key: string, fallback: T): T {
   }
 }
 
-function safeWriteJson(key: string, value: unknown): void {
+function safeWriteJson(key: string, value: unknown, userId?: string | null): void {
+  const scopedKey = getScopedStorageKey(key, userId);
+  if (!scopedKey || typeof window === 'undefined' || !window.localStorage) return;
   try {
-    window.localStorage.setItem(key, JSON.stringify(value));
+    window.localStorage.setItem(scopedKey, JSON.stringify(value));
   } catch {
     // Ignore storage quota errors gracefully
   }
 }
 
-export function loadEndpoints(): CustomEndpoint[] {
-  const storedAgent = safeReadJson<Partial<AgentModeSettings>>(STORAGE_KEYS.AGENT_SETTINGS, {});
+function safeReadString(key: string, userId?: string | null): string | null {
+  const scopedKey = getScopedStorageKey(key, userId);
+  if (!scopedKey || typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    return window.localStorage.getItem(scopedKey);
+  } catch {
+    return null;
+  }
+}
+
+function safeWriteString(key: string, value: string | null, userId?: string | null): void {
+  const scopedKey = getScopedStorageKey(key, userId);
+  if (!scopedKey || typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (value === null) {
+      window.localStorage.removeItem(scopedKey);
+    } else {
+      window.localStorage.setItem(scopedKey, value);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadEndpoints(userId?: string | null): CustomEndpoint[] {
+  const storedAgent = safeReadJson<Partial<AgentModeSettings>>(
+    STORAGE_KEYS.AGENT_SETTINGS,
+    {},
+    userId
+  );
   const primaryDeleted = Boolean(storedAgent.primaryQwenDeleted);
   const imageDeleted = Boolean(storedAgent.defaultImageDeleted);
-  const stored = safeReadJson<CustomEndpoint[] | null>(STORAGE_KEYS.ENDPOINTS, null);
+  const stored = safeReadJson<CustomEndpoint[] | null>(STORAGE_KEYS.ENDPOINTS, null, userId);
   if (!Array.isArray(stored) || stored.length === 0) {
     return ensureDefaultEndpoints([], {
       primaryQwenDeleted: primaryDeleted,
@@ -674,90 +780,67 @@ export function loadEndpoints(): CustomEndpoint[] {
   });
   const { endpoints: migrated, changed } = migrateEndpoints(ensured);
   if (changed) {
-    saveEndpoints(migrated);
+    saveEndpoints(migrated, userId);
   }
   return migrated;
 }
 
-export function saveEndpoints(endpoints: CustomEndpoint[]): void {
-  safeWriteJson(STORAGE_KEYS.ENDPOINTS, endpoints);
+export function saveEndpoints(endpoints: CustomEndpoint[], userId?: string | null): void {
+  safeWriteJson(STORAGE_KEYS.ENDPOINTS, endpoints, userId);
 }
 
-export function loadChats(): ChatSession[] {
-  const stored = safeReadJson<ChatSession[]>(STORAGE_KEYS.CHATS, []);
+export function loadChats(userId?: string | null): ChatSession[] {
+  const stored = safeReadJson<ChatSession[]>(STORAGE_KEYS.CHATS, [], userId);
   if (!Array.isArray(stored)) return [];
   const { chats: migrated, changed } = migrateChats(stored);
   if (changed) {
-    saveChats(migrated);
+    saveChats(migrated, userId);
   }
   return migrated;
 }
 
-export function saveChats(chats: ChatSession[]): void {
-  safeWriteJson(STORAGE_KEYS.CHATS, chats);
+export function saveChats(chats: ChatSession[], userId?: string | null): void {
+  safeWriteJson(STORAGE_KEYS.CHATS, chats, userId);
 }
 
-export function loadActiveChatId(): string | null {
-  try {
-    return window.localStorage.getItem(STORAGE_KEYS.ACTIVE_CHAT_ID);
-  } catch {
-    return null;
-  }
+export function loadActiveChatId(userId?: string | null): string | null {
+  return safeReadString(STORAGE_KEYS.ACTIVE_CHAT_ID, userId);
 }
 
-export function saveActiveChatId(chatId: string | null): void {
-  try {
-    if (chatId) {
-      window.localStorage.setItem(STORAGE_KEYS.ACTIVE_CHAT_ID, chatId);
-    } else {
-      window.localStorage.removeItem(STORAGE_KEYS.ACTIVE_CHAT_ID);
-    }
-  } catch {
-    // Ignore storage errors
-  }
+export function saveActiveChatId(chatId: string | null, userId?: string | null): void {
+  safeWriteString(STORAGE_KEYS.ACTIVE_CHAT_ID, chatId, userId);
 }
 
-export function loadThinkingMode(): ThinkingMode {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEYS.THINKING_MODE);
-    if (isValidThinkingMode(raw)) return raw;
-  } catch {
-    // Ignore storage errors
-  }
+export function loadThinkingMode(userId?: string | null): ThinkingMode {
+  const raw = safeReadString(STORAGE_KEYS.THINKING_MODE, userId);
+  if (isValidThinkingMode(raw)) return raw;
   return DEFAULT_THINKING_MODE;
 }
 
-export function saveThinkingMode(mode: ThinkingMode): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEYS.THINKING_MODE, mode);
-  } catch {
-    // Ignore storage errors
-  }
+export function saveThinkingMode(mode: ThinkingMode, userId?: string | null): void {
+  safeWriteString(STORAGE_KEYS.THINKING_MODE, mode, userId);
 }
 
-export function loadAgentSettings(): AgentModeSettings {
-  const stored = safeReadJson<Partial<AgentModeSettings> | null>(STORAGE_KEYS.AGENT_SETTINGS, null);
-  let persistedMode: ThinkingMode | null = null;
-  try {
-    const rawMode = window.localStorage.getItem(STORAGE_KEYS.THINKING_MODE);
-    if (isValidThinkingMode(rawMode)) {
-      persistedMode = rawMode;
-    }
-  } catch {
-    // Ignore storage errors
-  }
+export function loadAgentSettings(userId?: string | null): AgentModeSettings {
+  const stored = safeReadJson<Partial<AgentModeSettings> | null>(
+    STORAGE_KEYS.AGENT_SETTINGS,
+    null,
+    userId
+  );
+  const rawMode = safeReadString(STORAGE_KEYS.THINKING_MODE, userId);
+  const persistedMode = isValidThinkingMode(rawMode) ? rawMode : null;
   return normalizeAgentSettings(stored, persistedMode);
 }
 
-export function saveAgentSettings(settings: AgentModeSettings): void {
-  safeWriteJson(STORAGE_KEYS.AGENT_SETTINGS, settings);
+export function saveAgentSettings(settings: AgentModeSettings, userId?: string | null): void {
+  safeWriteJson(STORAGE_KEYS.AGENT_SETTINGS, settings, userId);
   if (isValidThinkingMode(settings.thinkingMode)) {
-    saveThinkingMode(settings.thinkingMode);
+    saveThinkingMode(settings.thinkingMode, userId);
   }
 }
 
-export function loadAppearance(): AppearanceSettings {
-  const stored = safeReadJson<Partial<AppearanceSettings>>(STORAGE_KEYS.APPEARANCE, {});
+export function loadAppearance(userId?: string | null): AppearanceSettings {
+  const stored = safeReadJson<Partial<AppearanceSettings>>(STORAGE_KEYS.APPEARANCE, {}, userId);
   return {
     ...DEFAULT_APPEARANCE,
     ...stored,
@@ -765,12 +848,12 @@ export function loadAppearance(): AppearanceSettings {
   };
 }
 
-export function saveAppearance(appearance: AppearanceSettings): void {
-  safeWriteJson(STORAGE_KEYS.APPEARANCE, appearance);
+export function saveAppearance(appearance: AppearanceSettings, userId?: string | null): void {
+  safeWriteJson(STORAGE_KEYS.APPEARANCE, appearance, userId);
 }
 
-export function loadFolders(): ChatFolder[] {
-  const stored = safeReadJson<ChatFolder[] | null>(STORAGE_KEYS.FOLDERS, null);
+export function loadFolders(userId?: string | null): ChatFolder[] {
+  const stored = safeReadJson<ChatFolder[] | null>(STORAGE_KEYS.FOLDERS, null, userId);
   if (!Array.isArray(stored) || stored.length === 0) {
     return BUILTIN_FOLDERS;
   }
@@ -780,17 +863,17 @@ export function loadFolders(): ChatFolder[] {
   return filtered.length > 0 ? filtered : BUILTIN_FOLDERS;
 }
 
-export function saveFolders(folders: ChatFolder[]): void {
-  safeWriteJson(STORAGE_KEYS.FOLDERS, folders);
+export function saveFolders(folders: ChatFolder[], userId?: string | null): void {
+  safeWriteJson(STORAGE_KEYS.FOLDERS, folders, userId);
 }
 
-export function loadMemories(): MemoryItem[] {
-  const stored = safeReadJson<MemoryItem[]>(STORAGE_KEYS.MEMORIES, []);
+export function loadMemories(userId?: string | null): MemoryItem[] {
+  const stored = safeReadJson<MemoryItem[]>(STORAGE_KEYS.MEMORIES, [], userId);
   return Array.isArray(stored) ? stored : [];
 }
 
-export function saveMemories(memories: MemoryItem[]): void {
-  safeWriteJson(STORAGE_KEYS.MEMORIES, memories);
+export function saveMemories(memories: MemoryItem[], userId?: string | null): void {
+  safeWriteJson(STORAGE_KEYS.MEMORIES, memories, userId);
 }
 
 export function mergeWithBuiltinPersonas(
@@ -850,50 +933,42 @@ export function mergeWithBuiltinPersonas(
   return [...mergedBuiltins, ...customPersonas];
 }
 
-export function loadPersonas(): PersonaProfile[] {
-  const stored = safeReadJson<PersonaProfile[] | null>(STORAGE_KEYS.PERSONAS, null);
+export function loadPersonas(userId?: string | null): PersonaProfile[] {
+  const stored = safeReadJson<PersonaProfile[] | null>(STORAGE_KEYS.PERSONAS, null, userId);
   return mergeWithBuiltinPersonas(stored, { preservePrivatePrompt: false });
 }
 
-export function savePersonas(personas: PersonaProfile[]): void {
+export function savePersonas(personas: PersonaProfile[], userId?: string | null): void {
   // Never persist Machiavelli's private Supabase system prompt to localStorage
   const sanitized = personas
     .filter((p) => !REMOVED_BUILTIN_PERSONA_IDS.has(p.id))
     .map((p) => (p.id === MACHIAVELLI_PERSONA_ID ? { ...p, systemPrompt: '' } : p));
-  safeWriteJson(STORAGE_KEYS.PERSONAS, sanitized);
+  safeWriteJson(STORAGE_KEYS.PERSONAS, sanitized, userId);
 }
 
-export function loadActivePersonaId(): string {
-  try {
-    const saved = window.localStorage.getItem(STORAGE_KEYS.ACTIVE_PERSONA_ID) || 'persona-default';
-    return REMOVED_BUILTIN_PERSONA_IDS.has(saved) ? 'persona-default' : saved;
-  } catch {
-    return 'persona-default';
-  }
+export function loadActivePersonaId(userId?: string | null): string {
+  const saved = safeReadString(STORAGE_KEYS.ACTIVE_PERSONA_ID, userId) || 'persona-default';
+  return REMOVED_BUILTIN_PERSONA_IDS.has(saved) ? 'persona-default' : saved;
 }
 
-export function saveActivePersonaId(personaId: string): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEYS.ACTIVE_PERSONA_ID, personaId);
-  } catch {
-    // Ignore storage errors
-  }
+export function saveActivePersonaId(personaId: string, userId?: string | null): void {
+  safeWriteString(STORAGE_KEYS.ACTIVE_PERSONA_ID, personaId, userId);
 }
 
-export function loadSlashCommands(): SlashCommand[] {
-  const stored = safeReadJson<SlashCommand[] | null>(STORAGE_KEYS.SLASH_COMMANDS, null);
+export function loadSlashCommands(userId?: string | null): SlashCommand[] {
+  const stored = safeReadJson<SlashCommand[] | null>(STORAGE_KEYS.SLASH_COMMANDS, null, userId);
   if (!Array.isArray(stored) || stored.length === 0) {
     return BUILTIN_SLASH_COMMANDS;
   }
   return stored;
 }
 
-export function saveSlashCommands(commands: SlashCommand[]): void {
-  safeWriteJson(STORAGE_KEYS.SLASH_COMMANDS, commands);
+export function saveSlashCommands(commands: SlashCommand[], userId?: string | null): void {
+  safeWriteJson(STORAGE_KEYS.SLASH_COMMANDS, commands, userId);
 }
 
-export function loadToolSettings(): ToolSettings {
-  const stored = safeReadJson<Partial<ToolSettings>>(STORAGE_KEYS.TOOL_SETTINGS, {});
+export function loadToolSettings(userId?: string | null): ToolSettings {
+  const stored = safeReadJson<Partial<ToolSettings>>(STORAGE_KEYS.TOOL_SETTINGS, {}, userId);
   return {
     ...DEFAULT_TOOL_SETTINGS,
     ...stored,
@@ -904,8 +979,8 @@ export function loadToolSettings(): ToolSettings {
   };
 }
 
-export function saveToolSettings(settings: ToolSettings): void {
-  safeWriteJson(STORAGE_KEYS.TOOL_SETTINGS, settings);
+export function saveToolSettings(settings: ToolSettings, userId?: string | null): void {
+  safeWriteJson(STORAGE_KEYS.TOOL_SETTINGS, settings, userId);
 }
 
 export function loadSupabaseConfig(): SupabaseConfig {
@@ -932,20 +1007,20 @@ export function loadSupabaseConfig(): SupabaseConfig {
   };
 }
 
-export function loadSecuritySettings(): SecuritySettings {
-  const stored = safeReadJson<Partial<SecuritySettings>>(STORAGE_KEYS.SECURITY_SETTINGS, {});
+export function loadSecuritySettings(userId?: string | null): SecuritySettings {
+  const stored = safeReadJson<Partial<SecuritySettings>>(STORAGE_KEYS.SECURITY_SETTINGS, {}, userId);
   return {
     ...DEFAULT_SECURITY_SETTINGS,
     ...stored,
   };
 }
 
-export function saveSecuritySettings(settings: SecuritySettings): void {
-  safeWriteJson(STORAGE_KEYS.SECURITY_SETTINGS, settings);
+export function saveSecuritySettings(settings: SecuritySettings, userId?: string | null): void {
+  safeWriteJson(STORAGE_KEYS.SECURITY_SETTINGS, settings, userId);
 }
 
-export function loadUsageStats(): UsageStats {
-  const stored = safeReadJson<Partial<UsageStats>>(STORAGE_KEYS.USAGE_STATS, {});
+export function loadUsageStats(userId?: string | null): UsageStats {
+  const stored = safeReadJson<Partial<UsageStats>>(STORAGE_KEYS.USAGE_STATS, {}, userId);
   return {
     ...EMPTY_USAGE_STATS,
     ...stored,
@@ -956,24 +1031,16 @@ export function loadUsageStats(): UsageStats {
   };
 }
 
-export function saveUsageStats(stats: UsageStats): void {
-  safeWriteJson(STORAGE_KEYS.USAGE_STATS, stats);
+export function saveUsageStats(stats: UsageStats, userId?: string | null): void {
+  safeWriteJson(STORAGE_KEYS.USAGE_STATS, stats, userId);
 }
 
-export function loadOnboardingCompleted(): boolean {
-  try {
-    return window.localStorage.getItem(STORAGE_KEYS.ONBOARDING_COMPLETED) === 'true';
-  } catch {
-    return false;
-  }
+export function loadOnboardingCompleted(userId?: string | null): boolean {
+  return safeReadString(STORAGE_KEYS.ONBOARDING_COMPLETED, userId) === 'true';
 }
 
-export function saveOnboardingCompleted(completed: boolean): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEYS.ONBOARDING_COMPLETED, completed ? 'true' : 'false');
-  } catch {
-    // Ignore storage errors
-  }
+export function saveOnboardingCompleted(completed: boolean, userId?: string | null): void {
+  safeWriteString(STORAGE_KEYS.ONBOARDING_COMPLETED, completed ? 'true' : 'false', userId);
 }
 
 export function loadLastAuthUserId(): string | null {
@@ -1007,29 +1074,14 @@ export function clearLastAuthUserId(): void {
   }
 }
 
-export function clearLocalUserData(): void {
+/**
+ * Purges all legacy un-namespaced global `lumina_*_v1` keys so old cached
+ * records can never bleed across accounts or into a fresh signed-out state.
+ */
+export function purgeLegacyGlobalStorageKeys(): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
-    const keysToClear = [
-      STORAGE_KEYS.ENDPOINTS,
-      STORAGE_KEYS.CHATS,
-      STORAGE_KEYS.ACTIVE_CHAT_ID,
-      STORAGE_KEYS.AGENT_SETTINGS,
-      STORAGE_KEYS.THINKING_MODE,
-      STORAGE_KEYS.FOLDERS,
-      STORAGE_KEYS.MEMORIES,
-      STORAGE_KEYS.PERSONAS,
-      STORAGE_KEYS.ACTIVE_PERSONA_ID,
-      STORAGE_KEYS.SLASH_COMMANDS,
-      STORAGE_KEYS.TOOL_SETTINGS,
-      STORAGE_KEYS.SECURITY_SETTINGS,
-      STORAGE_KEYS.USAGE_STATS,
-      STORAGE_KEYS.ONBOARDING_COMPLETED,
-      STORAGE_KEYS.LICENSE,
-      STORAGE_KEYS.LAST_AUTH_USER_ID,
-      'lumina_billing_inr_v1',
-    ];
-    for (const key of keysToClear) {
+    for (const key of LEGACY_GLOBAL_KEYS) {
       window.localStorage.removeItem(key);
     }
   } catch {
@@ -1037,7 +1089,32 @@ export function clearLocalUserData(): void {
   }
 }
 
-export function loadLicenseState(): LicenseState {
+/**
+ * Clears all legacy global keys AND namespaced `lumina:<userId>:*` entries.
+ * If `userId` is omitted, clears every `lumina:*` key across the origin.
+ */
+export function clearLocalUserData(userId?: string | null): void {
+  purgeLegacyGlobalStorageKeys();
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const cleaned = typeof userId === 'string' ? userId.trim() : '';
+    const prefix = cleaned ? `lumina:${cleaned}:` : 'lumina:';
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(prefix)) {
+        keysToRemove.push(k);
+      }
+    }
+    for (const key of keysToRemove) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadLicenseState(userId?: string | null): LicenseState {
   // Remove any legacy credit-based billing blob cleanly
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -1047,7 +1124,7 @@ export function loadLicenseState(): LicenseState {
     // Ignore storage errors
   }
 
-  const stored = safeReadJson<Partial<LicenseState>>(STORAGE_KEYS.LICENSE, {});
+  const stored = safeReadJson<Partial<LicenseState>>(STORAGE_KEYS.LICENSE, {}, userId);
   const unlocked = Boolean(stored.unlocked && typeof stored.licenseId === 'string' && stored.licenseId.trim());
   const licenseId = unlocked ? String(stored.licenseId).trim() : null;
   const unlockedAt =
@@ -1084,8 +1161,8 @@ export function loadLicenseState(): LicenseState {
   };
 }
 
-export function saveLicenseState(state: LicenseState): void {
-  safeWriteJson(STORAGE_KEYS.LICENSE, state);
+export function saveLicenseState(state: LicenseState, userId?: string | null): void {
+  safeWriteJson(STORAGE_KEYS.LICENSE, state, userId);
 }
 
 export function serializeBackup(payload: Omit<BackupPayload, 'version' | 'exportedAt'>): string {

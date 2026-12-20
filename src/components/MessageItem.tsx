@@ -98,6 +98,7 @@ export function MessageItem({
     }
 
     let cancelled = false;
+    setLocalImageDataUrl(null);
     setImageHydrating(true);
     void getGeneratedImage(message.id).then((dataUrl) => {
       if (!cancelled) {

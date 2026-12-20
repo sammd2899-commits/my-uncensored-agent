@@ -235,7 +235,7 @@ export function formatSupabaseAuthError(err: unknown, fallback = 'Authentication
     return {
       code: 'network_error',
       rawCode: rawCode || 'network_error',
-      message: `Could not reach authentication server (${rawMessage}). Check your internet connection and verify VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are configured.`,
+      message: 'Could not reach the authentication server. Please check your internet connection and try again.',
     };
   }
 
@@ -486,7 +486,7 @@ export async function signInWithEmailPassword(
   if (!client) {
     return {
       ok: false,
-      error: 'Authentication service is not configured (missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY).',
+      error: 'Authentication service is not configured. Please contact support or check server settings.',
       errorCode: 'not_configured',
     };
   }
@@ -527,7 +527,7 @@ export async function signUpWithEmailPassword(
   if (!client) {
     return {
       ok: false,
-      error: 'Authentication service is not configured (missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY).',
+      error: 'Authentication service is not configured. Please contact support or check server settings.',
       errorCode: 'not_configured',
     };
   }
@@ -1282,9 +1282,14 @@ export async function fetchPublicSharedChat(
       .select('id, title, model_id, share_id, is_public, created_at, updated_at')
       .eq('share_id', shareId)
       .eq('is_public', true)
-      .maybeSingle();
+      .single();
 
-    if (chatErr) return { ok: false, error: chatErr.message };
+    if (chatErr) {
+      if (chatErr.code === 'PGRST116') {
+        return { ok: false, error: 'This shared chat link does not exist or sharing was revoked.' };
+      }
+      return { ok: false, error: chatErr.message };
+    }
     if (!chatRow) {
       return { ok: false, error: 'This shared chat link does not exist or sharing was revoked.' };
     }
@@ -1410,7 +1415,8 @@ export async function deletePersonaFromSupabase(
  */
 export async function fetchPersonaPromptFromSupabase(
   config: SupabaseConfig,
-  personaId: string
+  personaId: string,
+  userId?: string | null
 ): Promise<{ ok: true; systemPrompt: string; found: boolean } | { ok: false; error: string }> {
   const client = getSupabaseClient(config);
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
@@ -1429,10 +1435,14 @@ export async function fetchPersonaPromptFromSupabase(
       };
     }
 
-    // Fallback to personal personas table only if global_personas is unavailable
+    // Fallback to personal personas table strictly scoped to the signed-in user
+    if (!userId) {
+      return { ok: true, systemPrompt: '', found: false };
+    }
     const { data, error } = await client
       .from('personas')
       .select('id, system_prompt')
+      .eq('user_id', userId)
       .eq('id', personaId)
       .maybeSingle();
     if (error) {
@@ -1666,7 +1676,7 @@ export async function fetchMarketplacePersonas(
     if (params.category && params.category !== 'All') {
       query = query.eq('category', params.category);
     }
-    const q = params.search.trim().replace(/[%_,]/g, '');
+    const q = params.search.trim().replace(/[%_,().]/g, '');
     if (q) {
       query = query.or(`name.ilike.%${q}%,short_description.ilike.%${q}%`);
     }
@@ -1685,7 +1695,11 @@ export async function fetchMarketplacePersonas(
 
     const items: MarketplacePersona[] = (listRes.data || []).map((row) => ({
       id: String(row.id),
-      userId: row.user_id ? String(row.user_id) : null,
+      // Never expose other users' raw user_id values to client state or UI
+      userId:
+        row.user_id && params.userId && String(row.user_id) === params.userId
+          ? String(row.user_id)
+          : null,
       name: String(row.name),
       shortDescription: String(row.short_description || ''),
       category: (row.category || 'General') as MarketplacePersona['category'],

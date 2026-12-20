@@ -859,7 +859,9 @@ test('formatSupabaseAuthError preserves exact auth codes and returns actionable 
 
   const network = formatSupabaseAuthError(new TypeError('Failed to fetch'));
   assert.equal(network.code, 'network_error');
-  assert.ok(network.message.includes('VITE_SUPABASE_URL'));
+  assert.ok(network.message.toLowerCase().includes('internet connection'));
+  assert.equal(network.message.includes('VITE_SUPABASE_ANON_KEY'), false);
+  assert.equal(network.message.includes('VITE_SUPABASE_URL'), false);
 });
 
 test('normalizeCloudLicense and mergeCloudLicenses preserve unlocked lifetime license across incognito/browsers and respect newer explicit revocations', async () => {
@@ -1229,6 +1231,143 @@ test('buildPayload formats chat_template_kwargs and OpenAI Vision multimodal con
   });
   const sentMessages = payload.messages as Array<Record<string, unknown>>;
   assert.equal(sentMessages.some((m) => 'reasoning_content' in m || 'reasoning' in m), false);
+});
+
+test('multi-user localStorage and IndexedDB isolation strictly namespaces keys by user ID and purges legacy globals', async () => {
+  const {
+    STORAGE_KEYS,
+    clearLocalUserData,
+    getScopedStorageKey,
+    loadChats,
+    purgeLegacyGlobalStorageKeys,
+    saveChats,
+    setActiveStorageUserId,
+    setStorageSupabaseMode,
+  } = await import('./storage');
+  const {
+    getCachedGeneratedImage,
+    getScopedImageKey,
+    saveGeneratedImage,
+    setActiveImageStoreUserId,
+    setImageStoreSupabaseMode,
+  } = await import('./imageStore');
+
+  const backing = new Map<string, string>();
+  const mockLocalStorage = {
+    get length() {
+      return backing.size;
+    },
+    key(index: number) {
+      return Array.from(backing.keys())[index] ?? null;
+    },
+    getItem(key: string) {
+      return backing.has(key) ? backing.get(key)! : null;
+    },
+    setItem(key: string, value: string) {
+      backing.set(key, String(value));
+    },
+    removeItem(key: string) {
+      backing.delete(key);
+    },
+    clear() {
+      backing.clear();
+    },
+  };
+
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = { localStorage: mockLocalStorage };
+
+  try {
+    setStorageSupabaseMode(true);
+    setImageStoreSupabaseMode(true);
+    setActiveStorageUserId(null);
+    setActiveImageStoreUserId(null);
+
+    // Signed-out Supabase mode refuses un-namespaced global reads/writes
+    assert.equal(getScopedStorageKey(STORAGE_KEYS.CHATS), null);
+    assert.equal(getScopedImageKey('msg-1'), null);
+    saveChats([
+      {
+        id: 'ghost-chat',
+        title: 'Should not persist',
+        endpointId: 'ep-1',
+        modelId: 'm-1',
+        createdAt: 1,
+        updatedAt: 1,
+        messages: [],
+      },
+    ]);
+    assert.equal(backing.size, 0);
+
+    // Seed a legacy un-namespaced global key + two distinct users
+    backing.set(STORAGE_KEYS.CHATS, '[{"id":"legacy"}]');
+    backing.set('lumina_supabase_config_v1', '{"url":"legacy"}');
+    purgeLegacyGlobalStorageKeys();
+    assert.equal(backing.has(STORAGE_KEYS.CHATS), false);
+    assert.equal(backing.has('lumina_supabase_config_v1'), false);
+
+    assert.equal(getScopedStorageKey(STORAGE_KEYS.CHATS, 'user-a'), 'lumina:user-a:chats');
+    assert.equal(getScopedStorageKey(STORAGE_KEYS.ENDPOINTS, 'user-b'), 'lumina:user-b:endpoints');
+    assert.equal(getScopedImageKey('msg-1', 'user-a'), 'user-a:msg-1');
+    assert.equal(getScopedImageKey('msg-1', 'user-b'), 'user-b:msg-1');
+
+    saveChats(
+      [
+        {
+          id: 'chat-a',
+          title: 'Private A',
+          endpointId: 'ep-a',
+          modelId: 'qwen4-35b-a3b-unbound',
+          createdAt: 1,
+          updatedAt: 2,
+          messages: [],
+        },
+      ],
+      'user-a'
+    );
+    saveChats(
+      [
+        {
+          id: 'chat-b',
+          title: 'Private B',
+          endpointId: 'ep-b',
+          modelId: 'qwen4-35b-a3b-unbound',
+          createdAt: 3,
+          updatedAt: 4,
+          messages: [],
+        },
+      ],
+      'user-b'
+    );
+
+    assert.equal(loadChats('user-a')[0]?.id, 'chat-a');
+    assert.equal(loadChats('user-b')[0]?.id, 'chat-b');
+
+    // Clearing User A wipes User A only and preserves User B
+    clearLocalUserData('user-a');
+    assert.equal(loadChats('user-a').length, 0);
+    assert.equal(loadChats('user-b')[0]?.id, 'chat-b');
+
+    // Image memory cache strictly isolates users and clears on user switch
+    setActiveImageStoreUserId('user-a');
+    await saveGeneratedImage('img-1', 'data:image/png;base64,USER_A');
+    assert.equal(getCachedGeneratedImage('img-1'), 'data:image/png;base64,USER_A');
+
+    setActiveImageStoreUserId('user-b');
+    assert.equal(getCachedGeneratedImage('img-1'), null);
+    assert.equal(getCachedGeneratedImage('img-1', 'user-a'), null);
+
+    // Non-Supabase offline mode still uses lumina:local:* namespace (never raw global keys)
+    setStorageSupabaseMode(false);
+    setActiveStorageUserId(null);
+    assert.equal(getScopedStorageKey(STORAGE_KEYS.CHATS), 'lumina:local:chats');
+  } finally {
+    setStorageSupabaseMode(false);
+    setImageStoreSupabaseMode(false);
+    setActiveStorageUserId(null);
+    setActiveImageStoreUserId(null);
+    (globalThis as { window?: unknown }).window = prevWindow;
+  }
 });
 
 
