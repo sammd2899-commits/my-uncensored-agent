@@ -469,7 +469,22 @@ export default function App() {
       if (!mounted) return;
       const prevId = authUserIdRef.current;
       const nextId = user?.id ?? null;
-      const switchedAccount = Boolean(prevId && prevId !== nextId);
+
+      // Never wipe state, clear storage, or re-hydrate defaults on periodic token refreshes
+      if (event === 'TOKEN_REFRESHED') {
+        if (nextId && prevId && nextId !== prevId) {
+          clearLocalUserData(prevId);
+          void clearUserGeneratedImages(prevId);
+          resetInMemoryUserState();
+          setActiveStorageUserId(nextId);
+          setActiveImageStoreUserId(nextId);
+          setAuthUser(user);
+        }
+        setAuthLoading(false);
+        return;
+      }
+
+      const switchedAccount = Boolean(prevId && nextId && prevId !== nextId);
 
       if (event === 'PASSWORD_RECOVERY') {
         setIsPasswordRecovery(true);
@@ -491,9 +506,10 @@ export default function App() {
         setActiveImageStoreUserId(nextId);
       }
 
-      setAuthUser((prev) =>
-        prev?.id === user?.id && prev?.email === user?.email ? prev : user
-      );
+      setAuthUser((prev) => {
+        if (!user && event !== 'SIGNED_OUT') return prev;
+        return prev?.id === user?.id && prev?.email === user?.email ? prev : user;
+      });
       setAuthLoading(false);
     });
     return () => {
@@ -534,12 +550,40 @@ export default function App() {
       }
       if (cancelled) return;
 
+      const cachedLocalEndpoints = loadEndpoints(authUser.id);
+      const mergePreservingSavedUrls = (
+        incoming: CustomEndpoint[]
+      ): { endpoints: CustomEndpoint[]; preservedAny: boolean } => {
+        let preservedAny = false;
+        const merged = incoming.map((ep) => {
+          if (ep.url.trim()) return ep;
+          const localMatch = cachedLocalEndpoints.find(
+            (localEp) =>
+              localEp.url.trim() &&
+              (localEp.id === ep.id || localEp.providerId === ep.providerId)
+          );
+          if (localMatch) {
+            preservedAny = true;
+            return {
+              ...ep,
+              url: localMatch.url,
+              status: localMatch.status !== 'untested' ? localMatch.status : ep.status,
+              lastTestedAt: localMatch.lastTestedAt ?? ep.lastTestedAt,
+            };
+          }
+          return ep;
+        });
+        return { endpoints: merged, preservedAny };
+      };
+
       if (!res.ok) {
-        // Initialize safe defaults so a brand-new user can still use Lumina cleanly
-        const fallbackEndpoints = ensureDefaultEndpoints([], {});
+        // Initialize safe defaults while preserving any saved non-empty endpoint URLs
+        const fallbackEndpoints = mergePreservingSavedUrls(ensureDefaultEndpoints([], {})).endpoints;
         setEndpoints(fallbackEndpoints);
-        setSelectedEndpointId(fallbackEndpoints[0]?.id ?? '');
-        setSelectedModelId(fallbackEndpoints[0]?.defaultModel ?? '');
+        const preferredFallback =
+          fallbackEndpoints.find((e) => e.useForNewChats) ?? fallbackEndpoints[0];
+        setSelectedEndpointId(preferredFallback?.id ?? '');
+        setSelectedModelId(preferredFallback?.defaultModel ?? '');
         setFolders(BUILTIN_FOLDERS);
         setChats([]);
         setActiveChatId(null);
@@ -565,9 +609,10 @@ export default function App() {
         defaultImageDeleted: imageDeleted,
       });
       const epMigration = migrateEndpoints(rawEnsuredEndpoints);
-      const ensuredEndpoints = epMigration.endpoints;
+      const preservedMerge = mergePreservingSavedUrls(epMigration.endpoints);
+      const ensuredEndpoints = preservedMerge.endpoints;
       setEndpoints(ensuredEndpoints);
-      if (epMigration.changed) {
+      if (epMigration.changed || preservedMerge.preservedAny) {
         void pushEndpointsToSupabase(supabaseConfig, authUser.id, ensuredEndpoints).catch(() => {});
       }
       const preferred =
@@ -1003,7 +1048,11 @@ export default function App() {
     setEndpoints((prev) => {
       const exists = prev.some((ep) => ep.id === saved.id);
       let next = exists
-        ? prev.map((ep) => (ep.id === saved.id ? saved : ep))
+        ? prev.map((ep) =>
+            ep.id === saved.id
+              ? { ...saved, url: saved.url.trim() ? saved.url : ep.url }
+              : ep
+          )
         : [...prev, saved];
 
       if (saved.useForNewChats) {
@@ -1016,8 +1065,15 @@ export default function App() {
           ep.id === saved.id ? ep : { ...ep, isFallback: false }
         );
       }
+      // Persist immediately to scoped localStorage and Supabase so stale pulls can't revert the URL
+      if (!sharedChatId && (!supabaseEnabled || activeUserId)) {
+        saveEndpoints(next, activeUserId);
+      }
       if (supabaseEnabled && authUser?.id) {
-        void pushEndpointsToSupabase(supabaseConfig, authUser.id, next).catch(() => {});
+        void pushEndpointsToSupabase(supabaseConfig, authUser.id, next).catch((err) => {
+          const msg = err instanceof Error ? err.message : 'Cloud sync failed.';
+          addToast('error', `URL saved on this device, but cloud sync failed: ${msg}`);
+        });
       }
       return next;
     });

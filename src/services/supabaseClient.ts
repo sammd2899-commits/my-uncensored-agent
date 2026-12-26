@@ -1119,7 +1119,10 @@ export async function pushEndpointsToSupabase(
     last_tested_at: ep.lastTestedAt ?? null,
     updated_at: new Date().toISOString(),
   }));
-  await client.from('endpoints').upsert(rows, { onConflict: 'user_id,id' });
+  const { error } = await client.from('endpoints').upsert(rows, { onConflict: 'user_id,id' });
+  if (error) {
+    throw new Error(error.message || 'Failed to save endpoints to cloud.');
+  }
 }
 
 export async function deleteEndpointFromSupabase(
