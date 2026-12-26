@@ -17,7 +17,7 @@ export interface CustomEndpoint {
   apiMode: ApiMode;
   defaultModel: string;
   discoveredModels: string[];
-  contextLength: string; // "Auto" or numeric string like "131072"
+  contextLength: string; // "Auto" or numeric string like "32768"
   defaultImageSize?: ImageSizeOption;
   apiKey: string;
   useForNewChats: boolean;

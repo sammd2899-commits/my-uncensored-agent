@@ -1,7 +1,7 @@
 import type { ChatMessage, MemoryItem, WireMessageContent } from '../types';
 import { selectMemoriesForPrompt } from './memoryUtils';
 
-export const DEFAULT_CONTEXT_WINDOW = 131072;
+export const DEFAULT_CONTEXT_WINDOW = 32768;
 export const SAFE_MAX_OUTPUT_TOKENS = 4096;
 export const DEFAULT_CONTEXT_BUDGET_RATIO = 0.85;
 

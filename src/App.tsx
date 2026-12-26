@@ -41,12 +41,10 @@ import {
   THINKING_MODE_CONFIGS,
   clearLocalUserData,
   createDefaultEndpoints,
-  createDefaultImageEndpoint,
   createPrimaryQwenEndpoint,
   cycleThinkingMode,
   ensureDefaultEndpoints,
   isBuiltinPresetEndpoint,
-  isDefaultImageEndpoint,
   isPrimaryQwenEndpoint,
   isValidThinkingMode,
   loadActiveChatId,
@@ -603,15 +601,18 @@ export default function App() {
 
       const d = res.data;
       const primaryDeleted = Boolean(d.agentSettings?.primaryQwenDeleted);
-      const imageDeleted = Boolean(d.agentSettings?.defaultImageDeleted);
-      const rawEnsuredEndpoints = ensureDefaultEndpoints(d.endpoints ?? [], {
+      const epMigration = migrateEndpoints(d.endpoints ?? []);
+      const rawEnsuredEndpoints = ensureDefaultEndpoints(epMigration.endpoints, {
         primaryQwenDeleted: primaryDeleted,
-        defaultImageDeleted: imageDeleted,
       });
-      const epMigration = migrateEndpoints(rawEnsuredEndpoints);
-      const preservedMerge = mergePreservingSavedUrls(epMigration.endpoints);
+      const preservedMerge = mergePreservingSavedUrls(rawEnsuredEndpoints);
       const ensuredEndpoints = preservedMerge.endpoints;
       setEndpoints(ensuredEndpoints);
+      if (epMigration.removedIds.length > 0) {
+        for (const removedId of epMigration.removedIds) {
+          void deleteEndpointFromSupabase(supabaseConfig, authUser.id, removedId).catch(() => {});
+        }
+      }
       if (epMigration.changed || preservedMerge.preservedAny) {
         void pushEndpointsToSupabase(supabaseConfig, authUser.id, ensuredEndpoints).catch(() => {});
       }
@@ -1089,7 +1090,6 @@ export default function App() {
   const handleDeleteEndpoint = (endpointId: string) => {
     const target = endpoints.find((ep) => ep.id === endpointId);
     const deletingPrimary = isPrimaryQwenEndpoint(target);
-    const deletingDefaultImage = isDefaultImageEndpoint(target);
     const deletingPreset = isBuiltinPresetEndpoint(target);
     if (!deletingPreset && endpoints.length <= 1) return;
 
@@ -1111,11 +1111,10 @@ export default function App() {
       return next;
     });
 
-    if (deletingPrimary || deletingDefaultImage) {
+    if (deletingPrimary) {
       const nextAgentSettings = {
         ...agentSettings,
-        ...(deletingPrimary ? { primaryQwenDeleted: true } : {}),
-        ...(deletingDefaultImage ? { defaultImageDeleted: true } : {}),
+        primaryQwenDeleted: true,
       };
       setAgentSettings(nextAgentSettings);
       if (supabaseEnabled && authUser?.id) {
@@ -1131,17 +1130,16 @@ export default function App() {
     addToast(
       'info',
       deletingPreset && target
-        ? `Removed default preset (${target.name}).`
+        ? `Removed default model (${target.name}).`
         : 'Endpoint removed.'
     );
   };
 
   const handleRestoreDefaultModels = () => {
-    if (agentSettings.primaryQwenDeleted || agentSettings.defaultImageDeleted) {
+    if (agentSettings.primaryQwenDeleted) {
       const nextAgentSettings = {
         ...agentSettings,
         primaryQwenDeleted: false,
-        defaultImageDeleted: false,
       };
       setAgentSettings(nextAgentSettings);
       if (supabaseEnabled && authUser?.id) {
@@ -1155,44 +1153,23 @@ export default function App() {
       }
     }
 
-    const hasPrimary = endpoints.some((ep) => isPrimaryQwenEndpoint(ep));
-    const hasImage = endpoints.some((ep) => isDefaultImageEndpoint(ep));
-
-    if (hasPrimary && hasImage) {
-      const primary = endpoints.find((ep) => isPrimaryQwenEndpoint(ep));
-      if (primary) {
-        setSelectedEndpointId(primary.id);
-        if (primary.defaultModel) setSelectedModelId(primary.defaultModel);
-      }
-      addToast('info', 'All default models are already in your endpoints.');
+    const existingPrimary = endpoints.find((ep) => isPrimaryQwenEndpoint(ep));
+    if (existingPrimary) {
+      setSelectedEndpointId(existingPrimary.id);
+      if (existingPrimary.defaultModel) setSelectedModelId(existingPrimary.defaultModel);
+      addToast('info', 'Default model (Qwen4 35B Heretic v3) is already in your endpoints.');
       return;
     }
 
     const hasOtherDefault = endpoints.some((ep) => ep.useForNewChats);
-    const restoredNames: string[] = [];
-    const primaryToRestore = !hasPrimary ? createPrimaryQwenEndpoint(!hasOtherDefault) : null;
-    const imageToRestore = !hasImage ? createDefaultImageEndpoint(false) : null;
-    if (primaryToRestore) restoredNames.push(primaryToRestore.name);
-    if (imageToRestore) restoredNames.push(imageToRestore.name);
-
-    const nextSelected = primaryToRestore ?? imageToRestore;
+    const primaryToRestore = createPrimaryQwenEndpoint(!hasOtherDefault);
 
     setEndpoints((prev) => {
-      let next = [...prev];
-      if (primaryToRestore && !next.some((ep) => isPrimaryQwenEndpoint(ep))) {
-        next = [primaryToRestore, ...next];
-      }
-      if (imageToRestore && !next.some((ep) => isDefaultImageEndpoint(ep))) {
-        const primaryIdx = next.findIndex((ep) => isPrimaryQwenEndpoint(ep));
-        if (primaryIdx >= 0) {
-          next = [
-            ...next.slice(0, primaryIdx + 1),
-            imageToRestore,
-            ...next.slice(primaryIdx + 1),
-          ];
-        } else {
-          next = [...next, imageToRestore];
-        }
+      const next = prev.some((ep) => isPrimaryQwenEndpoint(ep))
+        ? prev
+        : [primaryToRestore, ...prev];
+      if (!sharedChatId && (!supabaseEnabled || activeUserId)) {
+        saveEndpoints(next, activeUserId);
       }
       if (supabaseEnabled && authUser?.id) {
         void pushEndpointsToSupabase(supabaseConfig, authUser.id, next).catch(() => {});
@@ -1200,14 +1177,11 @@ export default function App() {
       return next;
     });
 
-    if ((!selectedEndpointId || !hasOtherDefault) && nextSelected) {
-      setSelectedEndpointId(nextSelected.id);
-      setSelectedModelId(nextSelected.defaultModel);
+    if (!selectedEndpointId || !hasOtherDefault) {
+      setSelectedEndpointId(primaryToRestore.id);
+      setSelectedModelId(primaryToRestore.defaultModel);
     }
-    addToast(
-      'success',
-      `Restored ${restoredNames.length > 0 ? restoredNames.join(' & ') : 'default models'}.`
-    );
+    addToast('success', `Restored ${primaryToRestore.name}.`);
   };
 
   const markEndpointStatus = useCallback(

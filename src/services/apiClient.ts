@@ -274,7 +274,7 @@ export type ImageGenerationResult =
 
 /**
  * Sends a POST request to `{endpoint.url}/images/generations` for custom image-generation
- * endpoints (e.g. Kaggle Qwen-Image / FastAPI / OpenAI-compatible servers).
+ * endpoints (e.g. FastAPI / OpenAI-compatible image servers).
  */
 export async function generateImageCompletion(params: {
   endpoint: CustomEndpoint;
@@ -299,7 +299,7 @@ export async function generateImageCompletion(params: {
     };
   }
 
-  const effectiveModel = modelId.trim() || endpoint.defaultModel.trim() || 'qwen-image';
+  const effectiveModel = modelId.trim() || endpoint.defaultModel.trim() || 'custom-image-model';
   const selectedSize = size || endpoint.defaultImageSize || '1024x1024';
 
   const controller = new AbortController();

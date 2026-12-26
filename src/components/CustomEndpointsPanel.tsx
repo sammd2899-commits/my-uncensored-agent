@@ -26,10 +26,8 @@ import {
 import type { ApiMode, CustomEndpoint, EndpointStatus, ImageSizeOption } from '../types';
 import { normalizeEndpointUrl, slugifyProviderId } from '../utils/endpointUtils';
 import {
-  DEFAULT_IMAGE_PROVIDER_ID,
   formatPresetSubtitle,
   isBuiltinPresetEndpoint,
-  isDefaultImageEndpoint,
   isPrimaryQwenEndpoint,
   PRIMARY_QWEN_PROVIDER_ID,
 } from '../utils/storage';
@@ -170,8 +168,7 @@ export function CustomEndpointsPanel({
   const pendingSelectPrimaryRef = useRef(false);
 
   const hasPrimaryQwen = endpoints.some((ep) => isPrimaryQwenEndpoint(ep));
-  const hasDefaultImage = endpoints.some((ep) => isDefaultImageEndpoint(ep));
-  const hasAllDefaultModels = hasPrimaryQwen && hasDefaultImage;
+  const hasAllDefaultModels = hasPrimaryQwen;
   const isEditingPreset = Boolean(form.id) && isBuiltinPresetEndpoint(form);
 
   useEffect(() => {
@@ -197,9 +194,7 @@ export function CustomEndpointsPanel({
   // Sync if selected endpoint was deleted externally, or when primary endpoint is restored
   useEffect(() => {
     if (pendingSelectPrimaryRef.current) {
-      const target =
-        endpoints.find((ep) => isPrimaryQwenEndpoint(ep)) ??
-        endpoints.find((ep) => isDefaultImageEndpoint(ep));
+      const target = endpoints.find((ep) => isPrimaryQwenEndpoint(ep));
       if (target) {
         pendingSelectPrimaryRef.current = false;
         setForm(formFromEndpoint(target));
@@ -342,18 +337,13 @@ export function CustomEndpointsPanel({
       return;
     }
 
-    // Never let "+ Add Endpoint" accidentally overwrite built-in preset providerIds
+    // Never let "+ Add Endpoint" accidentally overwrite the built-in primary providerId
     if (!form.id) {
       if (
         providerId === PRIMARY_QWEN_PROVIDER_ID &&
         endpoints.some((ep) => isPrimaryQwenEndpoint(ep))
       ) {
         providerId = `${PRIMARY_QWEN_PROVIDER_ID}-${Math.random().toString(36).slice(2, 6)}`;
-      } else if (
-        providerId === DEFAULT_IMAGE_PROVIDER_ID &&
-        endpoints.some((ep) => isDefaultImageEndpoint(ep))
-      ) {
-        providerId = `${DEFAULT_IMAGE_PROVIDER_ID}-${Math.random().toString(36).slice(2, 6)}`;
       }
     }
 
@@ -671,7 +661,7 @@ export function CustomEndpointsPanel({
                   type="text"
                   value={form.name}
                   onChange={(e) => handleNameChange(e.target.value)}
-                  placeholder="Qwen4 35B Unbound"
+                  placeholder="Qwen4 35B Heretic v3"
                   className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
                 />
               </div>
@@ -700,7 +690,7 @@ export function CustomEndpointsPanel({
                       providerId: slugifyProviderId(prev.providerId || prev.name),
                     }))
                   }
-                  placeholder="kaggle-qwen4-35b"
+                  placeholder="kaggle-qwen4-heretic-v3"
                   className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
                 />
               </div>
@@ -753,7 +743,7 @@ export function CustomEndpointsPanel({
                     type="text"
                     value={form.defaultModel}
                     onChange={(e) => setForm((prev) => ({ ...prev, defaultModel: e.target.value }))}
-                    placeholder={form.apiMode === 'image-generation' ? 'qwen-image-2.1-turbo' : 'qwen4-35b-a3b-unbound'}
+                    placeholder="qwen4-35b-heretic-v3"
                     className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
                   />
                   {availableModels.length > 0 && (
@@ -817,7 +807,7 @@ export function CustomEndpointsPanel({
                     type="text"
                     value={form.contextLength}
                     onChange={(e) => setForm((prev) => ({ ...prev, contextLength: e.target.value }))}
-                    placeholder="Auto or 131072"
+                    placeholder="Auto or 32768"
                     className="w-full h-11 px-3.5 rounded-xl bg-white dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-[0.9375rem] sm:text-[0.96875rem] font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3] placeholder:text-[#5F6368]/65 dark:placeholder:text-[#9AA0A6]/55 focus:outline-none focus:border-[#4285F4]"
                   />
                 </div>
@@ -1041,12 +1031,12 @@ export function CustomEndpointsPanel({
           </div>
         );
       })()}
-      {/* Restore Default Models Footer Action */}
+      {/* Restore Default Model Footer Action */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <span className="text-[0.875rem] text-[#5F6368] dark:text-[#9AA0A6]">
           {hasAllDefaultModels
-            ? 'Built-in presets (Qwen4 35B Unbound & Qwen-Image 2.1 Turbo) are active.'
-            : 'Deleted a built-in model preset? Restore default models anytime in one click.'}
+            ? 'Built-in default model (Qwen4 35B Heretic v3) is active.'
+            : 'Deleted the built-in default model? Restore it anytime in one click.'}
         </span>
         <button
           type="button"
@@ -1064,7 +1054,7 @@ export function CustomEndpointsPanel({
           className="h-9 px-3.5 rounded-xl bg-transparent hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[0.875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5 text-[#4285F4]" />
-          <span>Restore Default Models</span>
+          <span>Restore Default Model</span>
         </button>
       </div>
 

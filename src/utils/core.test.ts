@@ -69,12 +69,12 @@ test('extractModelsFromResponse reads OpenAI data arrays and deduplicates IDs', 
   const models = extractModelsFromResponse({
     object: 'list',
     data: [
-      { id: 'qwen4-35b-a3b-unbound' },
+      { id: 'qwen4-35b-heretic-v3' },
       { id: 'qwen2.5-coder-14b' },
-      { id: 'qwen4-35b-a3b-unbound' },
+      { id: 'qwen4-35b-heretic-v3' },
     ],
   });
-  assert.deepEqual(models, ['qwen4-35b-a3b-unbound', 'qwen2.5-coder-14b']);
+  assert.deepEqual(models, ['qwen4-35b-heretic-v3', 'qwen2.5-coder-14b']);
 });
 
 test('classifyEndpointError identifies Ngrok ERR_NGROK_3200 and HTML interstitials', () => {
@@ -149,9 +149,9 @@ test('backup serialization and validation round-trips cleanly and rejects corrup
   const parsed = parseBackupJson(raw);
   assert.equal(parsed.ok, true);
   if (parsed.ok) {
-    assert.equal(parsed.data.endpoints.length, 2);
-    assert.equal(parsed.data.endpoints[0].providerId, 'kaggle-qwen4-35b');
-    assert.equal(parsed.data.endpoints[1].providerId, 'qwen-image-2.1-turbo');
+    assert.equal(parsed.data.endpoints.length, 1);
+    assert.equal(parsed.data.endpoints[0].providerId, 'kaggle-qwen4-heretic-v3');
+    assert.equal(parsed.data.endpoints[0].defaultModel, 'qwen4-35b-heretic-v3');
   }
 
   const invalid = parseBackupJson('{not valid json');
@@ -230,7 +230,7 @@ test('cryptoUtils hashes/verifies PINs and round-trips AES-GCM encrypted backups
   await assert.rejects(() => decryptBackupJson(encrypted, 'wrong-passphrase'));
 });
 
-test('tokenUtils estimates tokens, parses 131072 context window, caps max_tokens, and trims history safely', async () => {
+test('tokenUtils estimates tokens, parses 32768 context window, caps max_tokens, and trims history safely', async () => {
   const {
     capOutputMaxTokens,
     estimateChatTokens,
@@ -240,19 +240,22 @@ test('tokenUtils estimates tokens, parses 131072 context window, caps max_tokens
   } = await import('./tokenUtils');
   const { DEFAULT_AGENT_SETTINGS } = await import('./storage');
 
-  assert.equal(DEFAULT_AGENT_SETTINGS.enableThinking, true);
-  assert.equal(DEFAULT_AGENT_SETTINGS.thinkingMode, 'low');
+  assert.equal(DEFAULT_AGENT_SETTINGS.enableThinking, false);
+  assert.equal(DEFAULT_AGENT_SETTINGS.thinkingMode, 'off');
+  assert.equal(DEFAULT_AGENT_SETTINGS.temperature, 1.0);
+  assert.equal(DEFAULT_AGENT_SETTINGS.topP, 0.95);
+  assert.equal(DEFAULT_AGENT_SETTINGS.maxTokens, 3072);
   assert.equal(DEFAULT_AGENT_SETTINGS.repeatPenalty, 1.0);
   assert.equal(parseContextWindow('65536'), 65536);
-  assert.equal(parseContextWindow('131072'), 131072);
-  assert.equal(parseContextWindow('Auto'), 131072);
-  assert.equal(parseContextWindow(''), 131072);
+  assert.equal(parseContextWindow('32768'), 32768);
+  assert.equal(parseContextWindow('Auto'), 32768);
+  assert.equal(parseContextWindow(''), 32768);
   assert.equal(formatTokenCount(4200), '4.2k');
   assert.equal(formatTokenCount(850), '850');
 
   // max_tokens never exceeds 4096 or full context window
-  assert.equal(capOutputMaxTokens(131072, 131072), 4096);
-  assert.equal(capOutputMaxTokens(2048, 131072), 2048);
+  assert.equal(capOutputMaxTokens(32768, 32768), 4096);
+  assert.equal(capOutputMaxTokens(2048, 32768), 2048);
   assert.equal(capOutputMaxTokens(4096, 4096), 1024);
 
   // Trims oldest middle messages when exceeding 85% of context limit, always keeping system + latest user message
@@ -539,20 +542,20 @@ test('multiUserUtils validates share UUID paths, marketplace limits, feedback li
   let stats = recordUsageSample(EMPTY_USAGE_STATS, {
     tokensAdded: 300,
     tokensPerSecond: 40,
-    modelId: 'qwen4-35b-a3b-unbound',
+    modelId: 'qwen4-35b-heretic-v3',
     personaName: 'Coding Agent',
   });
   stats = recordUsageSample(stats, {
     tokensAdded: 200,
     tokensPerSecond: 60,
-    modelId: 'qwen4-35b-a3b-unbound',
+    modelId: 'qwen4-35b-heretic-v3',
     personaName: 'Coding Agent',
   });
   const summary = computeUsageSummary(stats);
   assert.equal(stats.totalMessages, 2);
   assert.equal(stats.totalTokens, 500);
   assert.equal(summary.avgTokensPerSecond, 50);
-  assert.equal(summary.topModel, 'qwen4-35b-a3b-unbound');
+  assert.equal(summary.topModel, 'qwen4-35b-heretic-v3');
   assert.equal(summary.topPersona, 'Coding Agent');
 });
 
@@ -599,11 +602,9 @@ test('image generation endpoint URLs, flexible response parsing, and lightweight
   assert.equal(parseGeneratedImageMarker('Just a normal text reply'), null);
 });
 
-test('built-in presets (Qwen4 35B Unbound & Qwen-Image 2.1 Turbo) preserve user URLs, format subtitles, and respect explicit deletion flags', async () => {
+test('sole built-in preset (Qwen4 35B Heretic v3) preserves user URLs, formats subtitles, and respects explicit deletion flag', async () => {
   const {
-    DEFAULT_IMAGE_MODEL_ID,
-    DEFAULT_IMAGE_NAME,
-    DEFAULT_IMAGE_PROVIDER_ID,
+    PRIMARY_QWEN_ENDPOINT_ID,
     PRIMARY_QWEN_NAME,
     PRIMARY_QWEN_PROVIDER_ID,
     createDefaultEndpoints,
@@ -611,54 +612,37 @@ test('built-in presets (Qwen4 35B Unbound & Qwen-Image 2.1 Turbo) preserve user 
     ensurePrimaryQwenEndpoint,
     formatPresetSubtitle,
     isBuiltinPresetEndpoint,
-    isDefaultImageEndpoint,
     isPrimaryQwenEndpoint,
   } = await import('./storage');
 
   const defaults = createDefaultEndpoints();
-  assert.equal(defaults.length, 2);
+  assert.equal(defaults.length, 1);
 
   const qwen = defaults[0];
+  assert.equal(qwen.id, PRIMARY_QWEN_ENDPOINT_ID);
+  assert.equal(qwen.id, 'ep-kaggle-qwen4-heretic-v3');
   assert.equal(qwen.name, PRIMARY_QWEN_NAME);
-  assert.equal(qwen.name, 'Qwen4 35B Unbound');
+  assert.equal(qwen.name, 'Qwen4 35B Heretic v3');
   assert.equal(qwen.providerId, PRIMARY_QWEN_PROVIDER_ID);
+  assert.equal(qwen.providerId, 'kaggle-qwen4-heretic-v3');
   assert.equal(qwen.url, '');
   assert.equal(qwen.apiMode, 'chat-completions');
-  assert.equal(qwen.defaultModel, 'qwen4-35b-a3b-unbound');
-  assert.equal(qwen.contextLength, '131072');
+  assert.equal(qwen.defaultModel, 'qwen4-35b-heretic-v3');
+  assert.equal(qwen.contextLength, '32768');
   assert.equal(qwen.apiKey, 'lm-studio');
   assert.equal(qwen.useForNewChats, true);
   assert.equal(qwen.discoverModels, true);
   assert.equal(isPrimaryQwenEndpoint(qwen), true);
   assert.equal(isBuiltinPresetEndpoint(qwen), true);
-  assert.equal(formatPresetSubtitle(qwen), 'qwen4-35b-a3b-unbound · 128K');
+  assert.equal(formatPresetSubtitle(qwen), 'qwen4-35b-heretic-v3 · 32K');
 
-  const img = defaults[1];
-  assert.equal(img.name, DEFAULT_IMAGE_NAME);
-  assert.equal(img.name, 'Qwen-Image 2.1 Turbo');
-  assert.equal(img.providerId, DEFAULT_IMAGE_PROVIDER_ID);
-  assert.equal(img.apiMode, 'image-generation');
-  assert.equal(img.defaultModel, DEFAULT_IMAGE_MODEL_ID);
-  assert.equal(img.contextLength, 'Auto');
-  assert.equal(img.defaultImageSize, '1024x1024');
-  assert.equal(img.apiKey, 'lm-studio');
-  assert.equal(img.useForNewChats, false);
-  assert.equal(img.discoverModels, true);
-  assert.equal(isDefaultImageEndpoint(img), true);
-  assert.equal(isBuiltinPresetEndpoint(img), true);
-  assert.equal(formatPresetSubtitle(img), 'qwen-image-2.1-turbo · Image');
-
-  // Never overwrites already-saved URLs on either built-in preset
-  const withSavedUrls = [
-    { ...qwen, url: 'https://live-tunnel.ngrok-free.app/v1' },
-    { ...img, url: 'https://img-tunnel.ngrok-free.app/v1' },
-  ];
+  // Never overwrites already-saved URLs on the built-in preset
+  const withSavedUrls = [{ ...qwen, url: 'https://live-tunnel.ngrok-free.app/v1' }];
   const preserved = ensureDefaultEndpoints(withSavedUrls, {});
-  assert.equal(preserved.length, 2);
+  assert.equal(preserved.length, 1);
   assert.equal(preserved[0].url, 'https://live-tunnel.ngrok-free.app/v1');
-  assert.equal(preserved[1].url, 'https://img-tunnel.ngrok-free.app/v1');
 
-  // Auto-prepends primary endpoint when missing and user did not delete it (sets useForNewChats: false if another default exists)
+  // Auto-prepends sole primary endpoint when missing and user did not delete it (sets useForNewChats: false if another default exists)
   const customOnly = [
     {
       id: 'ep-custom',
@@ -668,32 +652,23 @@ test('built-in presets (Qwen4 35B Unbound & Qwen-Image 2.1 Turbo) preserve user 
       apiMode: 'chat-completions' as const,
       defaultModel: 'llama-3.3-70b-versatile',
       discoveredModels: [],
-      contextLength: '131072',
+      contextLength: '32768',
       apiKey: 'gsk_test',
       useForNewChats: true,
       discoverModels: true,
       status: 'untested' as const,
     },
   ];
-  const ensuredBoth = ensureDefaultEndpoints(customOnly, {});
-  assert.equal(ensuredBoth.length, 3);
-  assert.equal(ensuredBoth[0].providerId, PRIMARY_QWEN_PROVIDER_ID);
-  assert.equal(ensuredBoth[0].useForNewChats, false);
-  assert.equal(ensuredBoth[1].providerId, DEFAULT_IMAGE_PROVIDER_ID);
-  assert.equal(ensuredBoth[2].providerId, 'my-groq');
+  const ensured = ensureDefaultEndpoints(customOnly, {});
+  assert.equal(ensured.length, 2);
+  assert.equal(ensured[0].providerId, PRIMARY_QWEN_PROVIDER_ID);
+  assert.equal(ensured[0].useForNewChats, false);
+  assert.equal(ensured[1].providerId, 'my-groq');
 
-  // Respects each preset's double-confirmed deletion flag independently
-  const onlyImageDeleted = ensureDefaultEndpoints(customOnly, { defaultImageDeleted: true });
-  assert.equal(onlyImageDeleted.length, 2);
-  assert.equal(onlyImageDeleted.some((e) => isPrimaryQwenEndpoint(e)), true);
-  assert.equal(onlyImageDeleted.some((e) => isDefaultImageEndpoint(e)), false);
-
-  const bothDeleted = ensureDefaultEndpoints(customOnly, {
-    primaryQwenDeleted: true,
-    defaultImageDeleted: true,
-  });
-  assert.equal(bothDeleted.length, 1);
-  assert.equal(bothDeleted[0].providerId, 'my-groq');
+  // Respects double-confirmed deletion flag
+  const deleted = ensureDefaultEndpoints(customOnly, { primaryQwenDeleted: true });
+  assert.equal(deleted.length, 1);
+  assert.equal(deleted[0].providerId, 'my-groq');
 
   // Legacy single-preset helper stays compatible
   const afterConfirmedPrimaryDelete = ensurePrimaryQwenEndpoint(customOnly, true);
@@ -1031,11 +1006,12 @@ test('self-learn memory engine distills facts, resolves contradictions, budgets 
   assert.equal(reconciled.nextMemories.some((m) => m.id === 'mem-disabled'), true);
 });
 
-test('localStorage migration updates legacy Qwen3.8 model & 48K context to Qwen4 35B & 131072 while preserving saved Ngrok URL', async () => {
+test('localStorage migration upgrades legacy Qwen models to Qwen4 35B Heretic v3 & 32768 while preserving URLs and removing empty image preset', async () => {
   const {
     DEFAULT_CONTEXT_WINDOW_STR,
     DEFAULT_MODEL_ID,
     PRIMARY_QWEN_ENDPOINT_ID,
+    PRIMARY_QWEN_NAME,
     PRIMARY_QWEN_PROVIDER_ID,
     isLegacyQwenModelId,
     migrateChats,
@@ -1043,6 +1019,7 @@ test('localStorage migration updates legacy Qwen3.8 model & 48K context to Qwen4
   } = await import('./storage');
 
   const legacyModel = ['hui' + 'hui', 'qwen' + '3.8', ['2', '7b'].join('')].join('-');
+  const legacyUnbound = 'qwen4-35b-a3b-unbound';
   const legacyContext = String(48 * 1024);
   const legacyProviderId = ['kaggle', 'qwen', ['2', '7b'].join('')].join('-');
   const legacyEndpointId = `ep-${legacyProviderId}`;
@@ -1050,7 +1027,8 @@ test('localStorage migration updates legacy Qwen3.8 model & 48K context to Qwen4
   const savedUrl = 'https://my-session.ngrok-free.app/v1';
 
   assert.equal(isLegacyQwenModelId(legacyModel), true);
-  assert.equal(isLegacyQwenModelId('qwen4-35b-a3b-unbound'), false);
+  assert.equal(isLegacyQwenModelId(legacyUnbound), true);
+  assert.equal(isLegacyQwenModelId('qwen4-35b-heretic-v3'), false);
 
   const epRes = migrateEndpoints([
     {
@@ -1067,29 +1045,71 @@ test('localStorage migration updates legacy Qwen3.8 model & 48K context to Qwen4
       discoverModels: true,
       status: 'connected',
     },
+    {
+      id: 'ep-qwen-image-2-1-turbo',
+      name: 'Qwen-Image 2.1 Turbo',
+      providerId: 'qwen-image-2.1-turbo',
+      url: '',
+      apiMode: 'image-generation',
+      defaultModel: 'qwen-image-2.1-turbo',
+      discoveredModels: [],
+      contextLength: 'Auto',
+      apiKey: 'lm-studio',
+      useForNewChats: false,
+      discoverModels: true,
+      status: 'untested',
+    },
   ]);
 
   assert.equal(epRes.changed, true);
+  assert.deepEqual(epRes.removedIds, ['ep-qwen-image-2-1-turbo']);
+  assert.equal(epRes.endpoints.length, 1);
   assert.equal(epRes.endpoints[0].id, PRIMARY_QWEN_ENDPOINT_ID);
-  assert.equal(epRes.endpoints[0].name, 'Qwen4 35B Unbound');
+  assert.equal(epRes.endpoints[0].name, PRIMARY_QWEN_NAME);
   assert.equal(epRes.endpoints[0].providerId, PRIMARY_QWEN_PROVIDER_ID);
   assert.equal(epRes.endpoints[0].defaultModel, DEFAULT_MODEL_ID);
   assert.equal(epRes.endpoints[0].contextLength, DEFAULT_CONTEXT_WINDOW_STR);
   assert.equal(epRes.endpoints[0].url, savedUrl);
   assert.deepEqual(epRes.endpoints[0].discoveredModels, [DEFAULT_MODEL_ID, 'custom-other-model']);
 
-  // Also upgrades previously migrated "Kaggle Qwen4 35B" name in place while preserving URL
+  // Also upgrades previous kaggle-qwen4-35b / qwen4-35b-a3b-unbound / 131072 in place while preserving URL
+  // AND keeps any user-configured image endpoint that has a non-empty URL
   const prevPrimaryRes = migrateEndpoints([
     {
       ...epRes.endpoints[0],
-      name: 'Kaggle Qwen4 35B',
+      id: 'ep-kaggle-qwen4-35b',
+      providerId: 'kaggle-qwen4-35b',
+      name: 'Qwen4 35B Unbound',
+      defaultModel: legacyUnbound,
+      contextLength: String(128 * 1024),
       apiKey: '',
+    },
+    {
+      id: 'ep-qwen-image-2-1-turbo',
+      name: 'My Image Tunnel',
+      providerId: 'qwen-image-2.1-turbo',
+      url: 'https://my-img.ngrok-free.app/v1',
+      apiMode: 'image-generation',
+      defaultModel: 'qwen-image-2.1-turbo',
+      discoveredModels: [],
+      contextLength: 'Auto',
+      apiKey: 'lm-studio',
+      useForNewChats: false,
+      discoverModels: true,
+      status: 'connected',
     },
   ]);
   assert.equal(prevPrimaryRes.changed, true);
-  assert.equal(prevPrimaryRes.endpoints[0].name, 'Qwen4 35B Unbound');
+  assert.deepEqual(prevPrimaryRes.removedIds, []);
+  assert.equal(prevPrimaryRes.endpoints.length, 2);
+  assert.equal(prevPrimaryRes.endpoints[0].id, PRIMARY_QWEN_ENDPOINT_ID);
+  assert.equal(prevPrimaryRes.endpoints[0].providerId, PRIMARY_QWEN_PROVIDER_ID);
+  assert.equal(prevPrimaryRes.endpoints[0].name, PRIMARY_QWEN_NAME);
+  assert.equal(prevPrimaryRes.endpoints[0].defaultModel, DEFAULT_MODEL_ID);
+  assert.equal(prevPrimaryRes.endpoints[0].contextLength, '32768');
   assert.equal(prevPrimaryRes.endpoints[0].apiKey, 'lm-studio');
   assert.equal(prevPrimaryRes.endpoints[0].url, savedUrl);
+  assert.equal(prevPrimaryRes.endpoints[1].url, 'https://my-img.ngrok-free.app/v1');
 
   const chatRes = migrateChats([
     {
@@ -1116,7 +1136,7 @@ test('localStorage migration updates legacy Qwen3.8 model & 48K context to Qwen4
   assert.equal(chatRes.chats[0].endpointId, PRIMARY_QWEN_ENDPOINT_ID);
   assert.equal(chatRes.chats[0].modelId, DEFAULT_MODEL_ID);
   assert.equal(chatRes.chats[0].messages[0].modelId, DEFAULT_MODEL_ID);
-  assert.equal(chatRes.chats[0].messages[0].endpointName, 'Qwen4 35B Unbound');
+  assert.equal(chatRes.chats[0].messages[0].endpointName, PRIMARY_QWEN_NAME);
 });
 
 test('hybrid thinking mode cycles off/low/high, resolves sampling defaults, and respects manual overrides', async () => {
@@ -1134,8 +1154,8 @@ test('hybrid thinking mode cycles off/low/high, resolves sampling defaults, and 
   const fast = resolveChatSampling({ ...DEFAULT_AGENT_SETTINGS, thinkingMode: 'off' });
   assert.equal(fast.reasoningEffort, 'off');
   assert.equal(fast.enableThinking, false);
-  assert.equal(fast.temperature, 0.7);
-  assert.equal(fast.topP, 0.8);
+  assert.equal(fast.temperature, 1.0);
+  assert.equal(fast.topP, 0.95);
   assert.equal(fast.topK, 20);
   assert.equal(fast.repeatPenalty, 1.0);
 
@@ -1169,7 +1189,7 @@ test('hybrid thinking mode cycles off/low/high, resolves sampling defaults, and 
 
   const normalizedLegacy = normalizeAgentSettings({ repeatPenalty: 1.08 }, null);
   assert.equal(normalizedLegacy.repeatPenalty, 1.0);
-  assert.equal(normalizedLegacy.thinkingMode, 'low');
+  assert.equal(normalizedLegacy.thinkingMode, 'off');
 });
 
 test('buildPayload formats chat_template_kwargs and OpenAI Vision multimodal content without returning old reasoning', async () => {
@@ -1203,31 +1223,31 @@ test('buildPayload formats chat_template_kwargs and OpenAI Vision multimodal con
       { role: 'assistant', content: 'Clean assistant answer' },
       { role: 'user', content: multimodal },
     ],
-    contextWindow: 131072,
-    maxTokens: 4096,
+    contextWindow: 32768,
+    maxTokens: 3072,
   });
   assert.equal(trimmed.messages.length, 4);
   assert.ok(trimmed.estimatedTotalTokens >= 1024);
 
-  const payload = buildPayload(createPrimaryQwenEndpoint(true), 'qwen4-35b-a3b-unbound', trimmed.messages, {
-    temperature: 0.7,
+  const payload = buildPayload(createPrimaryQwenEndpoint(true), 'qwen4-35b-heretic-v3', trimmed.messages, {
+    temperature: 1.0,
     topP: 0.95,
     topK: 20,
-    maxTokens: 4096,
+    maxTokens: 3072,
     repeatPenalty: 1.0,
-    enableThinking: true,
-    reasoningEffort: 'low',
+    enableThinking: false,
+    reasoningEffort: 'off',
     stream: true,
   });
 
-  assert.equal(payload.model, 'qwen4-35b-a3b-unbound');
-  assert.equal(payload.temperature, 0.7);
+  assert.equal(payload.model, 'qwen4-35b-heretic-v3');
+  assert.equal(payload.temperature, 1.0);
   assert.equal(payload.top_p, 0.95);
   assert.equal(payload.top_k, 20);
   assert.equal(payload.repeat_penalty, 1.0);
   assert.deepEqual(payload.chat_template_kwargs, {
-    reasoning_effort: 'low',
-    enable_thinking: true,
+    reasoning_effort: 'off',
+    enable_thinking: false,
   });
   const sentMessages = payload.messages as Array<Record<string, unknown>>;
   assert.equal(sentMessages.some((m) => 'reasoning_content' in m || 'reasoning' in m), false);
@@ -1317,7 +1337,7 @@ test('multi-user localStorage and IndexedDB isolation strictly namespaces keys b
           id: 'chat-a',
           title: 'Private A',
           endpointId: 'ep-a',
-          modelId: 'qwen4-35b-a3b-unbound',
+          modelId: 'qwen4-35b-heretic-v3',
           createdAt: 1,
           updatedAt: 2,
           messages: [],
@@ -1331,7 +1351,7 @@ test('multi-user localStorage and IndexedDB isolation strictly namespaces keys b
           id: 'chat-b',
           title: 'Private B',
           endpointId: 'ep-b',
-          modelId: 'qwen4-35b-a3b-unbound',
+          modelId: 'qwen4-35b-heretic-v3',
           createdAt: 3,
           updatedAt: 4,
           messages: [],

@@ -18,10 +18,10 @@ import type {
 import { BACKEND_URL } from '../services/paymentService';
 import { EMPTY_USAGE_STATS } from './multiUserUtils';
 
-export const DEFAULT_MODEL_ID = 'qwen4-35b-a3b-unbound';
+export const DEFAULT_MODEL_ID = 'qwen4-35b-heretic-v3';
 export const DEFAULT_API_KEY = 'lm-studio';
-export const DEFAULT_CONTEXT_WINDOW_STR = '131072';
-export const DEFAULT_THINKING_MODE: ThinkingMode = 'low';
+export const DEFAULT_CONTEXT_WINDOW_STR = '32768';
+export const DEFAULT_THINKING_MODE: ThinkingMode = 'off';
 
 export const STORAGE_KEYS = {
   ENDPOINTS: 'lumina_endpoints_v1',
@@ -160,8 +160,8 @@ export const THINKING_MODE_CONFIGS: Record<ThinkingMode, ThinkingModeConfig> = {
     tooltip: 'Fast (off) — instant direct replies, no thinking',
     reasoningEffort: 'off',
     enableThinking: false,
-    temperature: 0.7,
-    topP: 0.8,
+    temperature: 1.0,
+    topP: 0.95,
     topK: 20,
     repeatPenalty: 1.0,
   },
@@ -255,11 +255,11 @@ export const DEFAULT_AGENT_SETTINGS: AgentModeSettings = {
   mode: 'prompt-optimizer',
   executionMode: 'auto-send',
   systemPrompt: DEFAULT_AGENT_SYSTEM_PROMPT,
-  temperature: 0.7,
+  temperature: 1.0,
   topP: 0.95,
-  maxTokens: 4096,
+  maxTokens: 3072,
   repeatPenalty: 1.0,
-  enableThinking: true,
+  enableThinking: false,
   thinkingMode: DEFAULT_THINKING_MODE,
   autoSaveMemories: true,
   kaggleTimerEnabled: true,
@@ -469,23 +469,31 @@ export const BUILTIN_SLASH_COMMANDS: SlashCommand[] = [
   },
 ];
 
-export const PRIMARY_QWEN_NAME = 'Qwen4 35B Unbound';
-export const PRIMARY_QWEN_PROVIDER_ID = 'kaggle-qwen4-35b';
-export const PRIMARY_QWEN_ENDPOINT_ID = 'ep-kaggle-qwen4-35b';
+export const PRIMARY_QWEN_NAME = 'Qwen4 35B Heretic v3';
+export const PRIMARY_QWEN_PROVIDER_ID = 'kaggle-qwen4-heretic-v3';
+export const PRIMARY_QWEN_ENDPOINT_ID = 'ep-kaggle-qwen4-heretic-v3';
 
-export const DEFAULT_IMAGE_NAME = 'Qwen-Image 2.1 Turbo';
-export const DEFAULT_IMAGE_PROVIDER_ID = 'qwen-image-2.1-turbo';
-export const DEFAULT_IMAGE_ENDPOINT_ID = 'ep-qwen-image-2-1-turbo';
-export const DEFAULT_IMAGE_MODEL_ID = 'qwen-image-2.1-turbo';
-
-const LEGACY_QWEN_MODEL_REGEX = /qwen3\.8/i;
-const LEGACY_PRIMARY_PROVIDER_REGEX = /^kaggle-qwen-[2][7]b$/i;
-const LEGACY_PRIMARY_ENDPOINT_ID_REGEX = /^ep-kaggle-qwen-[2][7]b$/i;
-const LEGACY_PRIMARY_NAME_REGEX = /^(kaggle qwen [2][7]b|kaggle qwen4 35b)$/i;
-const LEGACY_CONTEXT_NUM = 48 * 1024;
+const LEGACY_QWEN_MODEL_REGEX = /(qwen3\.8|qwen4-35b-a3b-unbound)/i;
+const LEGACY_PRIMARY_PROVIDER_REGEX = /^(kaggle-qwen-27b|kaggle-qwen4-35b)$/i;
+const LEGACY_PRIMARY_ENDPOINT_ID_REGEX = /^ep-(kaggle-qwen-27b|kaggle-qwen4-35b)$/i;
+const LEGACY_PRIMARY_NAME_REGEX = /^(kaggle qwen 27b|kaggle qwen4 35b|qwen4 35b unbound)$/i;
+const LEGACY_DEFAULT_IMAGE_PROVIDER = 'qwen-image-2.1-turbo';
+const LEGACY_DEFAULT_IMAGE_ENDPOINT_ID = 'ep-qwen-image-2-1-turbo';
+const LEGACY_CONTEXT_NUMS = new Set([48 * 1024, 128 * 1024]);
 
 export function isLegacyQwenModelId(modelId?: string | null): boolean {
   return Boolean(modelId && LEGACY_QWEN_MODEL_REGEX.test(modelId));
+}
+
+export function isLegacyUntouchedImagePreset(
+  ep: Pick<CustomEndpoint, 'id' | 'providerId' | 'defaultModel' | 'url'> | null | undefined
+): boolean {
+  if (!ep) return false;
+  const isOldImage =
+    ep.providerId === LEGACY_DEFAULT_IMAGE_PROVIDER ||
+    ep.id === LEGACY_DEFAULT_IMAGE_ENDPOINT_ID ||
+    ep.defaultModel === LEGACY_DEFAULT_IMAGE_PROVIDER;
+  return isOldImage && !String(ep.url || '').trim();
 }
 
 export function isPrimaryQwenEndpoint(ep: Pick<CustomEndpoint, 'providerId'> | null | undefined): boolean {
@@ -496,12 +504,8 @@ export function isPrimaryQwenEndpoint(ep: Pick<CustomEndpoint, 'providerId'> | n
   );
 }
 
-export function isDefaultImageEndpoint(ep: Pick<CustomEndpoint, 'providerId'> | null | undefined): boolean {
-  return Boolean(ep && ep.providerId === DEFAULT_IMAGE_PROVIDER_ID);
-}
-
 export function isBuiltinPresetEndpoint(ep: Pick<CustomEndpoint, 'providerId'> | null | undefined): boolean {
-  return isPrimaryQwenEndpoint(ep) || isDefaultImageEndpoint(ep);
+  return isPrimaryQwenEndpoint(ep);
 }
 
 export function formatPresetSubtitle(
@@ -541,39 +545,32 @@ export function createPrimaryQwenEndpoint(useForNewChats = true): CustomEndpoint
   };
 }
 
-export function createDefaultImageEndpoint(useForNewChats = false): CustomEndpoint {
-  return {
-    id: DEFAULT_IMAGE_ENDPOINT_ID,
-    name: DEFAULT_IMAGE_NAME,
-    providerId: DEFAULT_IMAGE_PROVIDER_ID,
-    url: '',
-    apiMode: 'image-generation',
-    defaultModel: DEFAULT_IMAGE_MODEL_ID,
-    discoveredModels: [DEFAULT_IMAGE_MODEL_ID],
-    contextLength: 'Auto',
-    defaultImageSize: '1024x1024',
-    apiKey: DEFAULT_API_KEY,
-    useForNewChats,
-    isFallback: false,
-    discoverModels: true,
-    status: 'untested',
-  };
-}
-
 export function createDefaultEndpoints(): CustomEndpoint[] {
-  return [createPrimaryQwenEndpoint(true), createDefaultImageEndpoint(false)];
+  return [createPrimaryQwenEndpoint(true)];
 }
 
 export function migrateEndpoints(endpoints: CustomEndpoint[]): {
   endpoints: CustomEndpoint[];
   changed: boolean;
+  removedIds: string[];
 } {
   let changed = false;
-  const migrated = endpoints.map((ep) => {
+  const removedIds: string[] = [];
+  const filtered = endpoints.filter((ep) => {
+    if (isLegacyUntouchedImagePreset(ep)) {
+      changed = true;
+      removedIds.push(ep.id);
+      return false;
+    }
+    return true;
+  });
+
+  const migrated = filtered.map((ep) => {
     let next = ep;
     const isLegacyPrimary =
       LEGACY_PRIMARY_PROVIDER_REGEX.test(ep.providerId || '') ||
-      LEGACY_PRIMARY_ENDPOINT_ID_REGEX.test(ep.id || '');
+      LEGACY_PRIMARY_ENDPOINT_ID_REGEX.test(ep.id || '') ||
+      isLegacyQwenModelId(ep.defaultModel);
     const isPrimary = isLegacyPrimary || ep.providerId === PRIMARY_QWEN_PROVIDER_ID;
 
     const nextDefaultModel = isLegacyQwenModelId(ep.defaultModel)
@@ -586,14 +583,20 @@ export function migrateEndpoints(endpoints: CustomEndpoint[]): {
 
     const numericCtx = Number(String(ep.contextLength || '').trim());
     const nextContextLength =
-      numericCtx === LEGACY_CONTEXT_NUM ? DEFAULT_CONTEXT_WINDOW_STR : ep.contextLength;
+      isPrimary && LEGACY_CONTEXT_NUMS.has(numericCtx)
+        ? DEFAULT_CONTEXT_WINDOW_STR
+        : LEGACY_CONTEXT_NUMS.has(numericCtx) && numericCtx === 48 * 1024
+          ? DEFAULT_CONTEXT_WINDOW_STR
+          : ep.contextLength;
 
     const nextProviderId = isLegacyPrimary ? PRIMARY_QWEN_PROVIDER_ID : ep.providerId;
-    const nextId = LEGACY_PRIMARY_ENDPOINT_ID_REGEX.test(ep.id || '')
-      ? PRIMARY_QWEN_ENDPOINT_ID
-      : ep.id;
+    const nextId =
+      LEGACY_PRIMARY_ENDPOINT_ID_REGEX.test(ep.id || '') ||
+      (isLegacyPrimary && ep.id === PRIMARY_QWEN_ENDPOINT_ID)
+        ? PRIMARY_QWEN_ENDPOINT_ID
+        : ep.id;
     const nextName =
-      isPrimary && LEGACY_PRIMARY_NAME_REGEX.test((ep.name || '').trim())
+      isPrimary && (LEGACY_PRIMARY_NAME_REGEX.test((ep.name || '').trim()) || isLegacyPrimary)
         ? PRIMARY_QWEN_NAME
         : ep.name;
     const nextApiKey = isPrimary && !ep.apiKey ? DEFAULT_API_KEY : ep.apiKey;
@@ -614,6 +617,8 @@ export function migrateEndpoints(endpoints: CustomEndpoint[]): {
         id: nextId,
         name: nextName,
         providerId: nextProviderId,
+        // Always preserve any non-empty saved URL verbatim
+        url: ep.url,
         defaultModel: nextDefaultModel,
         discoveredModels: nextDiscoveredModels,
         contextLength: nextContextLength,
@@ -623,7 +628,7 @@ export function migrateEndpoints(endpoints: CustomEndpoint[]): {
     return next;
   });
 
-  return { endpoints: migrated, changed };
+  return { endpoints: migrated, changed, removedIds };
 }
 
 export function migrateChats(chats: ChatSession[]): {
@@ -668,9 +673,9 @@ export function migrateChats(chats: ChatSession[]): {
 }
 
 /**
- * Ensures the primary starter "Qwen4 35B Unbound" endpoint exists unless the user
- * explicitly double-confirmed deleting it in this account. Never overwrites an
- * existing primary endpoint or its saved URL.
+ * Ensures the sole built-in starter "Qwen4 35B Heretic v3" endpoint exists unless
+ * the user explicitly double-confirmed deleting it in this account. Never overwrites
+ * an existing endpoint or its saved URL.
  */
 export function ensurePrimaryQwenEndpoint(
   endpoints: CustomEndpoint[],
@@ -684,33 +689,11 @@ export function ensurePrimaryQwenEndpoint(
   return [createPrimaryQwenEndpoint(!hasOtherDefault), ...endpoints];
 }
 
-/**
- * Ensures both built-in preset endpoints ("Qwen4 35B Unbound" and "Qwen-Image 2.1 Turbo")
- * exist unless the user explicitly double-confirmed deleting them. Never overwrites
- * existing endpoints or their saved URLs.
- */
 export function ensureDefaultEndpoints(
   endpoints: CustomEndpoint[],
-  options?: { primaryQwenDeleted?: boolean; defaultImageDeleted?: boolean }
+  options?: { primaryQwenDeleted?: boolean }
 ): CustomEndpoint[] {
-  const primaryDeleted = Boolean(options?.primaryQwenDeleted);
-  const imageDeleted = Boolean(options?.defaultImageDeleted);
-
-  let next = ensurePrimaryQwenEndpoint(endpoints, primaryDeleted);
-  if (!imageDeleted && !next.some((ep) => isDefaultImageEndpoint(ep))) {
-    const primaryIdx = next.findIndex((ep) => isPrimaryQwenEndpoint(ep));
-    const imagePreset = createDefaultImageEndpoint(false);
-    if (primaryIdx >= 0) {
-      next = [
-        ...next.slice(0, primaryIdx + 1),
-        imagePreset,
-        ...next.slice(primaryIdx + 1),
-      ];
-    } else {
-      next = [...next, imagePreset];
-    }
-  }
-  return next;
+  return ensurePrimaryQwenEndpoint(endpoints, Boolean(options?.primaryQwenDeleted));
 }
 
 function safeReadJson<T>(key: string, fallback: T, userId?: string | null): T {
@@ -766,23 +749,17 @@ export function loadEndpoints(userId?: string | null): CustomEndpoint[] {
     userId
   );
   const primaryDeleted = Boolean(storedAgent.primaryQwenDeleted);
-  const imageDeleted = Boolean(storedAgent.defaultImageDeleted);
   const stored = safeReadJson<CustomEndpoint[] | null>(STORAGE_KEYS.ENDPOINTS, null, userId);
   if (!Array.isArray(stored) || stored.length === 0) {
-    return ensureDefaultEndpoints([], {
-      primaryQwenDeleted: primaryDeleted,
-      defaultImageDeleted: imageDeleted,
-    });
+    return ensureDefaultEndpoints([], { primaryQwenDeleted: primaryDeleted });
   }
-  const ensured = ensureDefaultEndpoints(stored, {
-    primaryQwenDeleted: primaryDeleted,
-    defaultImageDeleted: imageDeleted,
-  });
-  const { endpoints: migrated, changed } = migrateEndpoints(ensured);
-  if (changed) {
-    saveEndpoints(migrated, userId);
+  const { endpoints: migrated, changed } = migrateEndpoints(stored);
+  const ensured = ensureDefaultEndpoints(migrated, { primaryQwenDeleted: primaryDeleted });
+  const didChange = changed || ensured.length !== migrated.length;
+  if (didChange) {
+    saveEndpoints(ensured, userId);
   }
-  return migrated;
+  return ensured;
 }
 
 export function saveEndpoints(endpoints: CustomEndpoint[], userId?: string | null): void {

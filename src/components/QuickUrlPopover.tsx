@@ -380,7 +380,7 @@ export function QuickUrlPopover({
                           type="text"
                           value={contextLength}
                           onChange={(e) => setContextLength(e.target.value)}
-                          placeholder="131072"
+                          placeholder="32768"
                           className="w-full h-10 px-3 rounded-xl bg-[#F0F4F9] dark:bg-[#131314] border border-[#DDE3EA] dark:border-[#333537] text-xs font-mono tabular-nums text-[#1F1F1F] dark:text-[#E3E3E3] focus:outline-none focus:border-[#4285F4]"
                         />
                       </div>
