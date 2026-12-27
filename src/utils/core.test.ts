@@ -1697,7 +1697,43 @@ test('live search utilities enforce SSRF safety, smart source routing, HTML clea
   assert.equal(deduped.length, 1);
   const grounded = formatSearchContextForPrompt(deduped, 'llama.cpp github');
   assert.ok(grounded.includes('https://github.com/ggerganov/llama.cpp'));
-  assert.ok(grounded.includes('STRICT CITATION RULE'));
+  assert.ok(grounded.includes('LIVE WEB RESULTS (verified):'));
+
+  // Smart search-only-when-needed gate
+  const { shouldRunLiveSearch } = await import('./liveSearchUtils');
+  assert.deepEqual(shouldRunLiveSearch('hi'), { run: false, mode: 'none' });
+  assert.deepEqual(shouldRunLiveSearch('thanks!'), { run: false, mode: 'none' });
+  assert.deepEqual(shouldRunLiveSearch('explain that'), { run: false, mode: 'none' });
+  assert.deepEqual(shouldRunLiveSearch('fix this code'), { run: false, mode: 'none' });
+  assert.deepEqual(shouldRunLiveSearch('make it shorter'), { run: false, mode: 'none' });
+  assert.deepEqual(shouldRunLiveSearch('translate this to Hindi'), { run: false, mode: 'none' });
+  assert.deepEqual(shouldRunLiveSearch('what is 2 + 2'), { run: false, mode: 'none' });
+  assert.deepEqual(shouldRunLiveSearch('Summarize https://github.com/ggml-org/llama.cpp'), {
+    run: true,
+    mode: 'read_url',
+  });
+  assert.deepEqual(shouldRunLiveSearch('find best llama.cpp repo on github'), {
+    run: true,
+    mode: 'github',
+  });
+  assert.deepEqual(shouldRunLiveSearch('latest news about qwen in 2026'), {
+    run: true,
+    mode: 'search',
+  });
+
+  // Compact context cap: max 4 results, ~300-char snippets, <= 2500 chars total
+  const manySources = Array.from({ length: 8 }, (_, idx) => ({
+    title: `Result ${idx + 1}`,
+    url: `https://example.com/item-${idx + 1}`,
+    snippet: 'A'.repeat(600),
+    source: 'web' as const,
+  }));
+  const capped = formatSearchContextForPrompt(manySources, 'big query', [
+    { url: 'https://example.com/page', title: 'Big Page', content: 'B'.repeat(5000) },
+  ]);
+  assert.ok(capped.length <= 2500);
+  assert.ok(!capped.includes('https://example.com/item-5'));
+  assert.ok(capped.includes('https://example.com/item-4'));
 
   // Text-tag fallback parsing & stripping
   const modelText =

@@ -343,51 +343,86 @@ const SOURCE_LABEL_MAP: Record<ConcreteSearchSource, string> = {
   web: 'Web',
 };
 
+const MAX_GROUNDED_RESULTS = 4;
+const MAX_SNIPPET_CHARS = 300;
+const MAX_WEB_CONTEXT_CHARS = 2500;
+
+export const LIVE_WEB_RESULTS_PREFIX =
+  'LIVE WEB RESULTS (verified): Use these for current facts. Only cite the exact URLs listed below—never invent, guess, or alter a URL. If the results do not answer the question, state that clearly instead of guessing.';
+
 /**
  * Builds a compact, strictly grounded context block for injecting live search results
  * into the LLM prompt so every model cites only real verified URLs.
+ * Capped at top 4 results, ~300-char snippets, and 2,500 characters total.
  */
 export function formatSearchContextForPrompt(
   sources: SearchSource[],
-  query: string,
+  _query: string,
   extraPages?: Array<{ url: string; title?: string; content: string }>
 ): string {
-  const cleanSources = mergeUniqueSources(sources).slice(0, 10);
-  if (cleanSources.length === 0 && (!extraPages || extraPages.length === 0)) {
+  const cleanSources = mergeUniqueSources(sources).slice(0, MAX_GROUNDED_RESULTS);
+  const safePages = (extraPages || [])
+    .slice(0, 2)
+    .map((page) => {
+      const safe = sanitizeExternalHref(page.url);
+      return safe ? { url: safe, title: page.title, content: (page.content || '').trim() } : null;
+    })
+    .filter((p): p is { url: string; title: string | undefined; content: string } => Boolean(p && p.content));
+
+  if (cleanSources.length === 0 && safePages.length === 0) {
     return '';
   }
 
-  const lines: string[] = [
-    `LIVE VERIFIED WEB SEARCH RESULTS (query: "${query.trim().slice(0, 160)}"):`,
-  ];
+  const parts: string[] = [LIVE_WEB_RESULTS_PREFIX];
 
   cleanSources.forEach((s, idx) => {
     const label = SOURCE_LABEL_MAP[s.source] || 'Web';
     const metaPart = s.meta ? ` [${s.meta}]` : '';
-    lines.push(`${idx + 1}. [${label}] ${s.title}${metaPart}`);
-    lines.push(`   URL: ${s.url}`);
-    if (s.snippet) {
-      lines.push(`   Snippet: ${s.snippet}`);
+    const rawSnippet = (s.snippet || '').replace(/\s+/g, ' ').trim();
+    const snippet =
+      rawSnippet.length > MAX_SNIPPET_CHARS
+        ? `${rawSnippet.slice(0, MAX_SNIPPET_CHARS - 1).trimEnd()}…`
+        : rawSnippet;
+    const entryLines = [
+      `${idx + 1}. [${label}] ${s.title}${metaPart}`,
+      `   URL: ${s.url}`,
+    ];
+    if (snippet) {
+      entryLines.push(`   Snippet: ${snippet}`);
+    }
+    const candidate = `${parts.join('\n')}\n${entryLines.join('\n')}`;
+    if (candidate.length <= MAX_WEB_CONTEXT_CHARS || idx === 0) {
+      parts.push(entryLines.join('\n'));
     }
   });
 
-  if (extraPages && extraPages.length > 0) {
-    lines.push('');
-    lines.push('FETCHED PAGE EXCERPTS:');
-    extraPages.slice(0, 2).forEach((page) => {
-      const safe = sanitizeExternalHref(page.url);
-      if (!safe) return;
-      lines.push(`--- ${page.title || safe} (${safe}) ---`);
-      lines.push(page.content.slice(0, 4200));
-    });
+  if (safePages.length > 0) {
+    const header = '\nFETCHED PAGE EXCERPTS:';
+    let current = parts.join('\n');
+    const remainingForPages = MAX_WEB_CONTEXT_CHARS - current.length - header.length - 40;
+    if (remainingForPages > 120) {
+      parts.push(header);
+      current = parts.join('\n');
+      for (const page of safePages) {
+        const pageHeader = `--- ${page.title || page.url} (${page.url}) ---\n`;
+        const available = MAX_WEB_CONTEXT_CHARS - current.length - pageHeader.length - 1;
+        if (available < 80) break;
+        const body =
+          page.content.length > available
+            ? `${page.content.slice(0, Math.max(0, available - 3)).trimEnd()}...`
+            : page.content;
+        const block = `${pageHeader}${body}`;
+        parts.push(block);
+        current = parts.join('\n');
+      }
+    }
   }
 
-  lines.push('');
-  lines.push(
-    'STRICT CITATION RULE: Cite ONLY exact URLs present in the verified results above. Never guess, shorten, modify, or fabricate any URL.'
-  );
-
-  return lines.join('\n');
+  const output = parts.join('\n');
+  if (output.length <= MAX_WEB_CONTEXT_CHARS) {
+    return output;
+  }
+  return `${output.slice(0, MAX_WEB_CONTEXT_CHARS - 3).trimEnd()}...`;
 }
 
 export interface ParsedTextToolTag {
@@ -502,6 +537,58 @@ export function extractSourcesFromToolCalls(
   return mergeUniqueSources(collected).slice(0, 12);
 }
 
+export interface LiveSearchDecision {
+  run: boolean;
+  mode: 'none' | 'read_url' | 'github' | 'search';
+}
+
+const DIRECT_URL_REGEX = /https?:\/\/[^\s<>"')\]}]+/i;
+const GITHUB_TRIGGER_REGEX =
+  /\b(github|repo|repos|repository|repositories|open[- ]source\s+tools?|packages?\s+(?:for|on|to|in))\b/i;
+const LIVE_SEARCH_TRIGGER_REGEX =
+  /\b(search|look\s+up|browse|reddit|latest|today|news|current|prices?|releases?|versions?|2025|2026|urls?|links?|websites?|downloads?)\b|\bcve-/i;
+const CASUAL_OR_ACK_REGEX =
+  /^(?:hi|hey|hello|yo|sup|ok|okay|k|cool|nice|great|good|fine|thanks|thank\s+you|thx|ty|got\s+it|sure|yes|no|yep|nope|bye|gn|gm|good\s+(?:morning|afternoon|evening|night))[!.?,:\s]*$/i;
+const FOLLOW_UP_ONLY_REGEX =
+  /^(?:explain\s+that|make\s+it\s+shorter|make\s+it\s+longer|fix\s+this\s+code|debug\s+this|translate(?:\s+(?:it|this))?(?:\s+to\s+\w+)?|rewrite(?:\s+(?:it|this))?|summarize\s+that|simplify\s+that|continue|go\s+on|try\s+again|more\s+details?)[!.?,:\s]*$/i;
+
+/**
+ * Fast local gate determining whether a user message genuinely requires live web access.
+ * Skips casual chat, greetings, follow-ups, coding/math/writing unless live triggers appear.
+ */
+export function shouldRunLiveSearch(userMessage: string): LiveSearchDecision {
+  const message = (userMessage || '').trim();
+  if (!message) {
+    return { run: false, mode: 'none' };
+  }
+
+  // 1. Direct public http(s) URL -> read_url
+  const urlMatch = message.match(DIRECT_URL_REGEX);
+  if (urlMatch) {
+    const cleaned = urlMatch[0].replace(/[.,;:!?]+$/, '');
+    if (isSafePublicHttpUrl(cleaned).ok) {
+      return { run: true, mode: 'read_url' };
+    }
+  }
+
+  // 2. Skip greetings, short acknowledgments, and plain follow-ups with no live triggers
+  if (CASUAL_OR_ACK_REGEX.test(message) || FOLLOW_UP_ONLY_REGEX.test(message)) {
+    return { run: false, mode: 'none' };
+  }
+
+  // 3. GitHub / repo / open-source tool requests -> github
+  if (GITHUB_TRIGGER_REGEX.test(message)) {
+    return { run: true, mode: 'github' };
+  }
+
+  // 4. Explicit live/current info or link requests -> search
+  if (LIVE_SEARCH_TRIGGER_REGEX.test(message)) {
+    return { run: true, mode: 'search' };
+  }
+
+  return { run: false, mode: 'none' };
+}
+
 export interface WebSearchIntent {
   urlToRead: string | null;
   wantsGithub: boolean;
@@ -518,7 +605,7 @@ export interface WebSearchIntent {
  */
 export function detectWebSearchIntent(rawMessage: string): WebSearchIntent {
   const message = (rawMessage || '').trim();
-  const urlMatch = message.match(/https?:\/\/[^\s<>"')\]}]+/i);
+  const urlMatch = message.match(DIRECT_URL_REGEX);
   let urlToRead: string | null = null;
   if (urlMatch) {
     const cleaned = urlMatch[0].replace(/[.,;:!?]+$/, '');
@@ -552,4 +639,5 @@ export function detectWebSearchIntent(rawMessage: string): WebSearchIntent {
     statusLabel,
   };
 }
+
 

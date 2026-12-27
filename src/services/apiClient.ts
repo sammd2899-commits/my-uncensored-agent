@@ -1244,6 +1244,7 @@ export interface StreamChatOptions {
   enableTextToolTags?: boolean;
   initialToolCalls?: ToolCallRecord[];
   initialSources?: SearchSourceItem[];
+  initialWebSearchCount?: number;
 }
 
 /**
@@ -1331,9 +1332,20 @@ export async function streamChatCompletion(
   let retriedEmptyAfterThinking = false;
   let toolRoundsUsed = 0;
   let textTagRoundUsed = false;
+  let webSearchesUsed = Math.max(0, options.initialWebSearchCount ?? 0);
 
   const MAX_TOOL_ROUNDS = 2;
+  const MAX_WEB_SEARCHES_PER_TURN = 1;
   const MAX_ROUNDS = 4;
+  const WEB_TOOL_NAMES = new Set([
+    'search_github',
+    'search_huggingface',
+    'search_wikipedia',
+    'search_reddit',
+    'web_search',
+    'read_webpage',
+    'open_url',
+  ]);
 
   try {
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
@@ -1664,17 +1676,30 @@ export async function streamChatCompletion(
           collectedToolCalls.push(record);
           callbacks.onToolCallUpdate?.([...collectedToolCalls], [...collectedSources]);
 
-          const result = await executeClientTool(
-            call.function.name,
-            call.function.arguments,
-            options.toolSettings,
-            signal
-          );
+          const isWebTool = WEB_TOOL_NAMES.has(call.function.name);
+          let result: { ok: boolean; output: string; sources?: SearchSourceItem[] };
+          if (isWebTool && webSearchesUsed >= MAX_WEB_SEARCHES_PER_TURN) {
+            result = {
+              ok: false,
+              output:
+                'Web search limit reached for this turn (max 1 search per turn). Answer using the already verified results or your own knowledge without inventing URLs.',
+            };
+          } else {
+            if (isWebTool) {
+              webSearchesUsed += 1;
+            }
+            result = await executeClientTool(
+              call.function.name,
+              call.function.arguments,
+              options.toolSettings,
+              signal
+            );
+          }
           record.status = result.ok ? 'done' : 'error';
           record.result = result.output;
 
           if (result.sources && result.sources.length > 0) {
-            collectedSources = mergeUniqueSources(collectedSources, result.sources);
+            collectedSources = mergeUniqueSources(collectedSources, result.sources).slice(0, 4);
           }
 
           callbacks.onToolCallUpdate?.([...collectedToolCalls], [...collectedSources]);
@@ -1696,11 +1721,13 @@ export async function streamChatCompletion(
       if (
         options.enableTextToolTags &&
         !textTagRoundUsed &&
+        webSearchesUsed < MAX_WEB_SEARCHES_PER_TURN &&
         round < MAX_ROUNDS - 1
       ) {
-        const parsedTags = parseTextToolTags(finalParsed.content);
+        const parsedTags = parseTextToolTags(finalParsed.content).slice(0, 1);
         if (parsedTags.length > 0) {
           textTagRoundUsed = true;
+          webSearchesUsed += 1;
           callbacks.onPhaseChange?.('tools');
 
           const newSources: SearchSourceItem[] = [];

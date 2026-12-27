@@ -819,7 +819,7 @@ async function directCorsSafeSearchFallback(
 /**
  * Calls the unified serverless endpoint (`/.netlify/functions/web-search` first on
  * Netlify production, `/api/web-search` first otherwise) with JSON content-type
- * verification and a strict 8s timeout.
+ * verification and a strict 6s timeout.
  */
 export async function callWebSearchEndpoint(
   payload: {
@@ -846,7 +846,7 @@ export async function callWebSearchEndpoint(
   const timer = globalThis.setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, 8000);
+  }, 6000);
 
   const endpoints = getWebSearchEndpoints();
   let lastError = 'Live web search unavailable.';
@@ -892,8 +892,8 @@ export async function callWebSearchEndpoint(
       } catch (err) {
         if (parentSignal?.aborted) throw err;
         if (timedOut) {
-          console.error(`[LiveSearch] ${ep} timed out after 8s.`);
-          return { ok: false, error: 'Live web search timed out after 8s.' };
+          console.error(`[LiveSearch] ${ep} timed out after 6s.`);
+          return { ok: false, error: 'Live web search timed out after 6s.' };
         }
         lastError = err instanceof Error ? err.message : 'Network error';
         console.error(`[LiveSearch] ${ep} network failure:`, lastError);
