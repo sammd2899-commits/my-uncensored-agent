@@ -9,8 +9,10 @@ import {
   ChevronDown,
   Copy,
   Download,
+  ExternalLink,
   FileText,
   GitBranch,
+  Globe,
   Image as ImageIcon,
   Link2,
   ListChecks,
@@ -24,7 +26,12 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import type { ArtifactPreview, ChatMessage } from '../types';
+import type { ArtifactPreview, ChatMessage, SearchSourceKind } from '../types';
+import {
+  extractSourcesFromToolCalls,
+  mergeUniqueSources,
+  sanitizeExternalHref,
+} from '../utils/liveSearchUtils';
 import {
   getCachedGeneratedImage,
   getGeneratedImage,
@@ -63,6 +70,7 @@ export function MessageItem({
   const [editDraft, setEditDraft] = useState(message.content);
   const [thinkingOpen, setThinkingOpen] = useState(false);
   const [stepsOpen, setStepsOpen] = useState(true);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [openToolIds, setOpenToolIds] = useState<Record<string, boolean>>({});
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [localImageDataUrl, setLocalImageDataUrl] = useState<string | null>(() =>
@@ -314,8 +322,39 @@ export function MessageItem({
           : message.phase === 'executing'
             ? 'Executing autonomous plan...'
             : message.phase === 'tools'
-              ? 'Running client tools...'
+              ? message.statusText || 'Searching the web...'
               : 'Thinking...';
+
+  const sourceBadgeStyles: Record<SearchSourceKind, { label: string; className: string }> = {
+    github: {
+      label: 'GitHub',
+      className: 'bg-[#1F2328]/10 text-[#1F2328] dark:bg-white/10 dark:text-[#E3E3E3]',
+    },
+    huggingface: {
+      label: 'HF',
+      className: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+    },
+    wikipedia: {
+      label: 'Wiki',
+      className: 'bg-slate-500/15 text-slate-700 dark:text-slate-300',
+    },
+    reddit: {
+      label: 'Reddit',
+      className: 'bg-orange-500/15 text-orange-700 dark:text-orange-300',
+    },
+    web: {
+      label: 'Web',
+      className: 'bg-[#4285F4]/12 text-[#1A73E8] dark:text-[#8AB4F8]',
+    },
+  };
+
+  const verifiedSources =
+    message.role === 'assistant'
+      ? mergeUniqueSources(
+          message.sources,
+          extractSourcesFromToolCalls(message.toolCalls)
+        ).slice(0, 10)
+      : [];
 
   return (
     <motion.div
@@ -643,6 +682,64 @@ export function MessageItem({
             </div>,
             document.body
           )}
+
+        {/* Compact Collapsible Sources (N) Pill Above Assistant Reply */}
+        {verifiedSources.length > 0 && (
+          <div data-testid="verified-sources-bar" className="space-y-1.5">
+            <button
+              type="button"
+              onClick={() => setSourcesOpen((prev) => !prev)}
+              aria-expanded={sourcesOpen}
+              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-[#F0F4F9] dark:bg-[#1E1F20] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[0.6875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] transition-colors cursor-pointer"
+            >
+              <Globe className="w-3 h-3 text-[#4285F4] shrink-0" />
+              <span>Sources ({verifiedSources.length})</span>
+              <ChevronDown
+                className={`w-3 h-3 shrink-0 transition-transform ${
+                  sourcesOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+            {sourcesOpen && (
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {verifiedSources.map((src) => {
+                  const safeHref = sanitizeExternalHref(src.url);
+                  if (!safeHref) return null;
+                  let domain = '';
+                  try {
+                    domain = new URL(safeHref).hostname.replace(/^www\./, '');
+                  } catch {
+                    domain = '';
+                  }
+                  const badge = sourceBadgeStyles[src.source] || sourceBadgeStyles.web;
+                  return (
+                    <a
+                      key={safeHref}
+                      href={safeHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={src.snippet ? `${src.title}\n${src.snippet}` : src.url}
+                      className="group inline-flex items-center gap-1.5 max-w-[280px] h-7 pl-1.5 pr-2 rounded-full bg-[#F0F4F9] dark:bg-[#1E1F20] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[0.6875rem] text-[#1F1F1F] dark:text-[#E3E3E3] transition-colors"
+                    >
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[0.625rem] font-semibold leading-none shrink-0 ${badge.className}`}
+                      >
+                        {badge.label}
+                      </span>
+                      <span className="truncate font-medium">{src.title}</span>
+                      {domain && (
+                        <span className="hidden sm:inline truncate text-[#5F6368] dark:text-[#9AA0A6] text-[0.625rem] shrink-0 max-w-[90px]">
+                          {domain}
+                        </span>
+                      )}
+                      <ExternalLink className="w-2.5 h-2.5 text-[#5F6368] dark:text-[#9AA0A6] group-hover:text-[#4285F4] shrink-0" />
+                    </a>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Main Markdown Content (hidden when rendering a dedicated generated image card) */}
         {Boolean(message.content) && !hasGeneratedImageMessage && (

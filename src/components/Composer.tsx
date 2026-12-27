@@ -5,6 +5,7 @@ import {
   Brain,
   Check,
   FileText,
+  Globe,
   ImagePlus,
   Loader2,
   Mic,
@@ -62,6 +63,7 @@ interface ComposerProps {
   agentSettings: AgentModeSettings;
   onSetAgentMode: (enabled: boolean, mode?: AgentModeType) => void;
   onCycleThinkingMode: () => void;
+  onToggleLiveSearch?: () => void;
   personas: PersonaProfile[];
   activePersonaId: string;
   onSelectPersona: (persona: PersonaProfile) => void;
@@ -90,6 +92,7 @@ export function Composer({
   agentSettings,
   onSetAgentMode,
   onCycleThinkingMode,
+  onToggleLiveSearch,
   personas,
   activePersonaId,
   onSelectPersona,
@@ -915,6 +918,34 @@ export function Composer({
                 )}
                 <span>{thinkingConfig.label}</span>
               </button>
+
+              {/* 5. Compact Multi-Source Live Search Pill (GitHub, HF, Wiki, Reddit, Web) */}
+              {onToggleLiveSearch && (
+                <button
+                  type="button"
+                  data-testid="live-search-toggle"
+                  onClick={onToggleLiveSearch}
+                  aria-pressed={Boolean(agentSettings.liveSearchEnabled)}
+                  title={
+                    agentSettings.liveSearchEnabled
+                      ? 'Live Search ON — searches GitHub, Hugging Face, Wikipedia, Reddit & Web with verified URLs'
+                      : 'Enable Live Search (GitHub, Hugging Face, Wikipedia, Reddit & Web)'
+                  }
+                  aria-label={
+                    agentSettings.liveSearchEnabled
+                      ? 'Live Search enabled. Click to turn off'
+                      : 'Live Search disabled. Click to turn on'
+                  }
+                  className={`h-8 px-2.5 rounded-full border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+                    agentSettings.liveSearchEnabled
+                      ? 'border-[#4285F4]/40 bg-[#4285F4]/12 text-[#1A73E8] dark:text-[#8AB4F8] hover:bg-[#4285F4]/18'
+                      : 'border-[#DDE3EA] dark:border-[#333537] text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C]'
+                  }`}
+                >
+                  <Globe className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Search</span>
+                </button>
+              )}
             </div>
 
             {/* Right Side: ONLY 2 compact icons (Mic 32px + Send/Stop 36px) */}

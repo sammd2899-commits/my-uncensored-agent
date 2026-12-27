@@ -20,10 +20,12 @@ import type {
   PaymentMode,
   PendingAgentPreview,
   PersonaProfile,
+  SearchSourceItem,
   SecuritySettings,
   SettingsTab,
   SlashCommand,
   ToastItem,
+  ToolCallRecord,
   ToolSettings,
   UsageStats,
 } from './types';
@@ -117,6 +119,15 @@ import {
   runAgentPromptRedesign,
   streamChatCompletion,
 } from './services/apiClient';
+import {
+  buildOpenAiToolsSchema,
+  callWebSearchEndpoint,
+} from './services/toolsEngine';
+import {
+  detectWebSearchIntent,
+  formatSearchContextForPrompt,
+  mergeUniqueSources,
+} from './utils/liveSearchUtils';
 import {
   clearImageMemoryCache,
   clearUserGeneratedImages,
@@ -1553,11 +1564,223 @@ export default function App() {
         latestUserPrompt ||
         [...historyForModel].reverse().find((m) => m.role === 'user')?.content ||
         '';
-      const systemPrompt = buildSystemContextPrompt({
+      let systemPrompt = buildSystemContextPrompt({
         personaSystemPrompt: effectivePersonaPrompt,
         memories,
         compactedSummary,
         latestQueryText: fallbackQuery,
+      });
+
+      const liveSearchOn = Boolean(agentSettings.liveSearchEnabled);
+      const initialToolCalls: ToolCallRecord[] = [];
+      let initialSources: SearchSourceItem[] = [];
+
+      // Pre-Search Mode via /api/web-search (or /.netlify/functions/web-search) — works with 100% of models
+      if (liveSearchOn && fallbackQuery.trim()) {
+        const intent = detectWebSearchIntent(fallbackQuery);
+        const extraPages: Array<{ url: string; title?: string; content: string }> = [];
+        let anySearchError: string | undefined;
+
+        setChats((prev) =>
+          prev.map((chat) =>
+            chat.id !== chatId
+              ? chat
+              : {
+                  ...chat,
+                  messages: chat.messages.map((m) =>
+                    m.id === assistantMessageId
+                      ? { ...m, phase: 'tools', statusText: intent.statusLabel }
+                      : m
+                  ),
+                }
+          )
+        );
+
+        try {
+          if (intent.urlToRead) {
+            const readRecord: ToolCallRecord = {
+              id: `read_${Date.now()}`,
+              name: 'read_url',
+              args: JSON.stringify({ url: intent.urlToRead }),
+              result: '',
+              status: 'running',
+            };
+            initialToolCalls.push(readRecord);
+
+            const res = await callWebSearchEndpoint(
+              { action: 'read_url', url: intent.urlToRead },
+              controller.signal
+            );
+            if (controller.signal.aborted) {
+              clearChatRun(chatId, controller);
+              return;
+            }
+            readRecord.status = res.ok ? 'done' : 'error';
+            if (res.ok && res.content) {
+              const pageUrl = res.url || intent.urlToRead;
+              const isReddit = pageUrl.toLowerCase().includes('reddit.com');
+              const isGithub = pageUrl.toLowerCase().includes('github.com');
+              const pageSource: SearchSourceItem = {
+                title: res.title || pageUrl,
+                url: pageUrl,
+                snippet: res.content.slice(0, 200),
+                source: isReddit ? 'reddit' : isGithub ? 'github' : 'web',
+                meta: res.provider,
+              };
+              initialSources = mergeUniqueSources([pageSource]);
+              extraPages.push({ url: pageUrl, title: res.title, content: res.content });
+              readRecord.result = JSON.stringify({
+                provider: res.provider,
+                url: pageUrl,
+                title: res.title,
+                sources: initialSources,
+              });
+            } else {
+              anySearchError = res.error || 'Could not read URL.';
+              readRecord.result = JSON.stringify({ error: anySearchError });
+            }
+          } else {
+            const tasks: Array<Promise<{ kind: 'search' | 'github'; res: Awaited<ReturnType<typeof callWebSearchEndpoint>> }>> = [];
+            if (intent.wantsGithub) {
+              tasks.push(
+                callWebSearchEndpoint(
+                  { action: 'github', query: fallbackQuery.trim().slice(0, 280), maxResults: 6 },
+                  controller.signal
+                ).then((res) => ({ kind: 'github' as const, res }))
+              );
+            }
+            tasks.push(
+              callWebSearchEndpoint(
+                { action: 'search', query: intent.searchQuery, maxResults: 6 },
+                controller.signal
+              ).then((res) => ({ kind: 'search' as const, res }))
+            );
+
+            const settled = await Promise.allSettled(tasks);
+            if (controller.signal.aborted) {
+              clearChatRun(chatId, controller);
+              return;
+            }
+
+            const found: SearchSourceItem[] = [];
+            for (const outcome of settled) {
+              if (outcome.status !== 'fulfilled') {
+                anySearchError = outcome.reason instanceof Error ? outcome.reason.message : 'Search failed.';
+                continue;
+              }
+              const { kind, res } = outcome.value;
+              const recId = `${kind}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+              const recSources: SearchSourceItem[] = [];
+
+              if (res.ok && Array.isArray(res.results)) {
+                for (const item of res.results) {
+                  if (!item?.url) continue;
+                  const lowerUrl = item.url.toLowerCase();
+                  const inferredKind: SearchSourceItem['source'] =
+                    kind === 'github' || lowerUrl.includes('github.com')
+                      ? 'github'
+                      : lowerUrl.includes('huggingface.co')
+                        ? 'huggingface'
+                        : lowerUrl.includes('wikipedia.org')
+                          ? 'wikipedia'
+                          : lowerUrl.includes('reddit.com')
+                            ? 'reddit'
+                            : 'web';
+                  const meta =
+                    kind === 'github'
+                      ? [
+                          typeof item.stars === 'number' ? `★ ${item.stars}` : '',
+                          item.language || '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || undefined
+                      : res.provider;
+                  recSources.push({
+                    title: item.full_name || item.title || item.name || item.url,
+                    url: item.url,
+                    snippet: item.description || item.snippet || '',
+                    source: inferredKind,
+                    meta,
+                  });
+                }
+                if (kind === 'github' && Array.isArray(res.issues)) {
+                  for (const iss of res.issues) {
+                    recSources.push({
+                      title: iss.title,
+                      url: iss.url,
+                      snippet: iss.snippet,
+                      source: 'github',
+                      meta: `issue · ${iss.state}`,
+                    });
+                  }
+                }
+              } else if (res.error) {
+                anySearchError = res.error;
+              }
+
+              found.push(...recSources);
+              initialToolCalls.push({
+                id: recId,
+                name: kind === 'github' ? 'github_search' : 'web_search',
+                args: JSON.stringify({
+                  query: kind === 'github' ? fallbackQuery.trim().slice(0, 260) : intent.searchQuery,
+                }),
+                result: JSON.stringify({
+                  provider: res.provider,
+                  sources: recSources,
+                  error: res.error,
+                }),
+                status: res.ok ? 'done' : 'error',
+              });
+            }
+
+            initialSources = mergeUniqueSources(found).slice(0, 10);
+          }
+        } catch (err) {
+          if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+            clearChatRun(chatId, controller);
+            return;
+          }
+          anySearchError = err instanceof Error ? err.message : 'Live search unavailable.';
+        }
+
+        if (initialSources.length === 0 && extraPages.length === 0 && anySearchError) {
+          addToast('info', `Web search skipped: ${anySearchError}`);
+        }
+
+        setChats((prev) =>
+          prev.map((chat) =>
+            chat.id !== chatId
+              ? chat
+              : {
+                  ...chat,
+                  messages: chat.messages.map((m) =>
+                    m.id === assistantMessageId
+                      ? {
+                          ...m,
+                          phase: 'thinking',
+                          statusText: undefined,
+                          toolCalls: initialToolCalls.length > 0 ? [...initialToolCalls] : m.toolCalls,
+                          sources: initialSources.length > 0 ? [...initialSources] : undefined,
+                        }
+                      : m
+                  ),
+                }
+          )
+        );
+
+        const groundedSearchContext = formatSearchContextForPrompt(
+          initialSources,
+          intent.urlToRead || fallbackQuery.trim().slice(0, 260),
+          extraPages
+        );
+        if (groundedSearchContext) {
+          systemPrompt = `${systemPrompt}\n\n${groundedSearchContext}\nUse these live results for current facts and always include the exact clickable URLs from the results without inventing links.`;
+        }
+      }
+
+      const toolsSchema = buildOpenAiToolsSchema(toolSettings, {
+        liveSearchActive: liveSearchOn,
       });
 
       let fallbackPromise: Promise<void> | null = null;
@@ -1586,9 +1809,48 @@ export default function App() {
             enableThinking: sampling.enableThinking,
             reasoningEffort: sampling.reasoningEffort,
             systemPrompt,
+            tools: toolsSchema.length > 0 ? toolsSchema : undefined,
+            toolSettings,
+            enableTextToolTags: liveSearchOn,
+            initialToolCalls,
+            initialSources,
           },
           controller.signal,
           {
+            onPhaseChange: (phase) => {
+              setChats((prev) =>
+                prev.map((chat) =>
+                  chat.id !== chatId
+                    ? chat
+                    : {
+                        ...chat,
+                        messages: chat.messages.map((m) =>
+                          m.id === assistantMessageId ? { ...m, phase } : m
+                        ),
+                      }
+                )
+              );
+            },
+            onToolCallUpdate: (toolCalls, sources) => {
+              setChats((prev) =>
+                prev.map((chat) =>
+                  chat.id !== chatId
+                    ? chat
+                    : {
+                        ...chat,
+                        messages: chat.messages.map((m) =>
+                          m.id === assistantMessageId
+                            ? {
+                                ...m,
+                                toolCalls,
+                                sources: sources.length > 0 ? sources : m.sources,
+                              }
+                            : m
+                        ),
+                      }
+                )
+              );
+            },
             onToken: ({ content, reasoning, isThinking }) => {
               if (firstTokenAt === null && (content || reasoning)) {
                 firstTokenAt = performance.now();
@@ -1621,7 +1883,7 @@ export default function App() {
                 }
               });
             },
-            onComplete: ({ content, reasoning }) => {
+            onComplete: ({ content, reasoning, toolCalls, sources }) => {
               settled = true;
               markEndpointStatus(endpoint.id, 'connected');
 
@@ -1657,6 +1919,8 @@ export default function App() {
                             ...m,
                             content,
                             reasoning,
+                            toolCalls: toolCalls && toolCalls.length > 0 ? toolCalls : m.toolCalls,
+                            sources: sources && sources.length > 0 ? sources : m.sources,
                             isThinking: false,
                             phase: undefined,
                             error: undefined,
@@ -2812,6 +3076,19 @@ export default function App() {
     });
   }, []);
 
+  const handleToggleLiveSearch = useCallback(() => {
+    setAgentSettings((prev) => {
+      const next = !prev.liveSearchEnabled;
+      addToast(
+        'info',
+        next
+          ? 'Live Search ON (GitHub, Hugging Face, Wikipedia, Reddit & Web)'
+          : 'Live Search OFF'
+      );
+      return { ...prev, liveSearchEnabled: next };
+    });
+  }, [addToast]);
+
   const handleCreatePersona = (data: Omit<PersonaProfile, 'id'>) => {
     const persona: PersonaProfile = { ...data, id: createId('persona') };
     setPersonas((prev) => [...prev, persona]);
@@ -3220,6 +3497,7 @@ export default function App() {
             isRedesigning={isRedesigning}
             agentSettings={agentSettings}
             onCycleThinkingMode={handleCycleThinkingMode}
+            onToggleLiveSearch={handleToggleLiveSearch}
             onSetAgentMode={(enabled: boolean, mode?: AgentModeType) => {
               if (enabled && !license.unlocked) {
                 addToast(

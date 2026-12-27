@@ -5,9 +5,25 @@ import type {
   ImageSizeOption,
   MemoryItem,
   MessageErrorInfo,
+  MessagePhase,
+  SearchSourceItem,
   ThinkingMode,
+  ToolCallRecord,
+  ToolSettings,
   WireMessageContent,
 } from '../types';
+import {
+  executeClientTool,
+  runLiveSearch,
+  browseUrlViaProxy,
+  type OpenAiToolDefinition,
+} from './toolsEngine';
+import {
+  formatSearchContextForPrompt,
+  mergeUniqueSources,
+  parseTextToolTags,
+  stripTextToolTags,
+} from '../utils/liveSearchUtils';
 import {
   buildChatUrl,
   buildHealthUrls,
@@ -482,8 +498,15 @@ export function buildSystemContextPrompt(params: {
 }
 
 export type WireMessage = {
-  role: 'system' | 'user' | 'assistant';
-  content: WireMessageContent;
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: WireMessageContent | null;
+  tool_call_id?: string;
+  name?: string;
+  tool_calls?: Array<{
+    id: string;
+    type: 'function';
+    function: { name: string; arguments: string };
+  }>;
 };
 
 export interface PayloadOptions {
@@ -495,6 +518,7 @@ export interface PayloadOptions {
   repeatPenalty?: number;
   enableThinking?: boolean;
   reasoningEffort?: ThinkingMode;
+  tools?: OpenAiToolDefinition[];
 }
 
 function wireContentToPlainText(content: WireMessageContent): string {
@@ -516,7 +540,7 @@ export function buildPayload(
   if (endpoint.apiMode === 'anthropic-messages') {
     const systemParts = messages
       .filter((m) => m.role === 'system')
-      .map((m) => wireContentToPlainText(m.content))
+      .map((m) => wireContentToPlainText(m.content || ''))
       .join('\n\n');
     const nonSystem = messages
       .filter((m) => m.role !== 'system')
@@ -578,6 +602,10 @@ export function buildPayload(
       reasoning_effort: reasoningEffort,
       enable_thinking: enableThinking,
     };
+  }
+  if (Array.isArray(options.tools) && options.tools.length > 0) {
+    payload.tools = options.tools;
+    payload.tool_choice = 'auto';
   }
 
   return payload;
@@ -1191,8 +1219,15 @@ export async function consolidateMemoriesWithModel(params: {
 
 export interface StreamCallbacks {
   onToken: (update: { content: string; reasoning: string; isThinking: boolean }) => void;
-  onComplete: (final: { content: string; reasoning: string }) => void;
+  onComplete: (final: {
+    content: string;
+    reasoning: string;
+    toolCalls?: ToolCallRecord[];
+    sources?: SearchSourceItem[];
+  }) => void;
   onError: (error: MessageErrorInfo) => void;
+  onToolCallUpdate?: (toolCalls: ToolCallRecord[], sources: SearchSourceItem[]) => void;
+  onPhaseChange?: (phase: MessagePhase) => void;
 }
 
 export interface StreamChatOptions {
@@ -1204,6 +1239,11 @@ export interface StreamChatOptions {
   enableThinking?: boolean;
   reasoningEffort?: ThinkingMode;
   systemPrompt?: string;
+  tools?: OpenAiToolDefinition[];
+  toolSettings?: ToolSettings;
+  enableTextToolTags?: boolean;
+  initialToolCalls?: ToolCallRecord[];
+  initialSources?: SearchSourceItem[];
 }
 
 /**
@@ -1268,19 +1308,45 @@ export async function streamChatCompletion(
   const effectiveReasoningEffort: ThinkingMode =
     options.reasoningEffort ?? (effectiveEnableThinking ? 'low' : 'off');
 
+  const workingMessages: WireMessage[] = wireMessages.map((m) => ({
+    role: m.role,
+    content: m.content,
+  }));
+
+  const collectedToolCalls: ToolCallRecord[] = Array.isArray(options.initialToolCalls)
+    ? [...options.initialToolCalls]
+    : [];
+  let collectedSources: SearchSourceItem[] = mergeUniqueSources(options.initialSources);
+
+  const supportsNativeTools =
+    (endpoint.apiMode === 'chat-completions' || endpoint.apiMode === 'auto') &&
+    Array.isArray(options.tools) &&
+    options.tools.length > 0 &&
+    Boolean(options.toolSettings);
+
   let accumReasoningAcrossRounds = '';
   let forceMinimalPayload = false;
   let forceDisableThinking = false;
+  let disableToolsForCompatibility = !supportsNativeTools;
   let retriedEmptyAfterThinking = false;
+  let toolRoundsUsed = 0;
+  let textTagRoundUsed = false;
 
-  const MAX_ROUNDS = 2;
+  const MAX_TOOL_ROUNDS = 2;
+  const MAX_ROUNDS = 4;
 
   try {
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
       if (signal.aborted) return;
 
-      const buildCurrentPayload = (minimal: boolean) =>
-        buildPayload(endpoint, modelId, wireMessages, {
+      const sendTools =
+        !disableToolsForCompatibility &&
+        toolRoundsUsed < MAX_TOOL_ROUNDS &&
+        Array.isArray(options.tools) &&
+        options.tools.length > 0;
+
+      const buildCurrentPayload = (minimal: boolean, includeTools: boolean) =>
+        buildPayload(endpoint, modelId, workingMessages, {
           temperature: options.temperature,
           topP: minimal ? undefined : options.topP,
           topK: minimal ? undefined : (options.topK ?? 20),
@@ -1296,44 +1362,55 @@ export async function streamChatCompletion(
             : forceDisableThinking
               ? 'off'
               : effectiveReasoningEffort,
+          tools: includeTools ? options.tools : undefined,
           stream: true,
         });
 
       let response = await fetch(url, {
         method: 'POST',
         headers: buildRequestHeaders(endpoint.apiKey, endpoint.apiMode),
-        body: JSON.stringify(buildCurrentPayload(forceMinimalPayload)),
+        body: JSON.stringify(buildCurrentPayload(forceMinimalPayload, sendTools)),
         signal,
       });
 
-      // Automatic compatibility fallback if server rejects `chat_template_kwargs`, `top_k`, or `repeat_penalty`
+      // Automatic compatibility fallback if server rejects `tools`, `chat_template_kwargs`, `top_k`, or `repeat_penalty`
       if (
         !response.ok &&
         (response.status === 400 || response.status === 422) &&
-        !forceMinimalPayload
+        (!forceMinimalPayload || sendTools)
       ) {
         const firstErrBody = await response.text().catch(() => '');
-        const shouldRetryMinimal =
-          typeof options.enableThinking === 'boolean' ||
-          options.reasoningEffort !== undefined ||
-          typeof options.topK === 'number' ||
-          typeof options.repeatPenalty === 'number';
 
-        if (shouldRetryMinimal) {
-          forceMinimalPayload = true;
+        if (sendTools) {
+          disableToolsForCompatibility = true;
           response = await fetch(url, {
             method: 'POST',
             headers: buildRequestHeaders(endpoint.apiKey, endpoint.apiMode),
-            body: JSON.stringify(buildCurrentPayload(true)),
+            body: JSON.stringify(buildCurrentPayload(forceMinimalPayload, false)),
             signal,
           });
-          if (!response.ok) {
-            const retryErrBody = await response.text().catch(() => firstErrBody);
-            callbacks.onError(classifyEndpointError(response.status, retryErrBody || firstErrBody));
-            return;
+        }
+
+        if (!response.ok && (response.status === 400 || response.status === 422) && !forceMinimalPayload) {
+          const shouldRetryMinimal =
+            typeof options.enableThinking === 'boolean' ||
+            options.reasoningEffort !== undefined ||
+            typeof options.topK === 'number' ||
+            typeof options.repeatPenalty === 'number';
+          if (shouldRetryMinimal) {
+            forceMinimalPayload = true;
+            response = await fetch(url, {
+              method: 'POST',
+              headers: buildRequestHeaders(endpoint.apiKey, endpoint.apiMode),
+              body: JSON.stringify(buildCurrentPayload(true, false)),
+              signal,
+            });
           }
-        } else {
-          callbacks.onError(classifyEndpointError(response.status, firstErrBody));
+        }
+
+        if (!response.ok) {
+          const retryErrBody = await response.text().catch(() => firstErrBody);
+          callbacks.onError(classifyEndpointError(response.status, retryErrBody || firstErrBody));
           return;
         }
       }
@@ -1353,9 +1430,33 @@ export async function streamChatCompletion(
 
       let accumulatedText = '';
       let roundExplicitReasoning = '';
+      const toolCallMap = new Map<
+        number,
+        { id: string; name: string; arguments: string }
+      >();
+
+      const recordToolDeltas = (
+        deltas?: Array<{ index: number; id?: string; name?: string; argumentsDelta?: string }>
+      ) => {
+        if (!deltas) return;
+        for (const d of deltas) {
+          const existing = toolCallMap.get(d.index) ?? {
+            id: d.id || `call_${round}_${d.index}`,
+            name: '',
+            arguments: '',
+          };
+          if (d.id) existing.id = d.id;
+          if (d.name) existing.name += d.name;
+          if (d.argumentsDelta) existing.arguments += d.argumentsDelta;
+          toolCallMap.set(d.index, existing);
+        }
+      };
 
       const emitState = () => {
         const parsed = parseThinkTags(accumulatedText);
+        const visibleContent = options.enableTextToolTags
+          ? stripTextToolTags(parsed.content)
+          : parsed.content;
         const combinedReasoning = [
           accumReasoningAcrossRounds,
           roundExplicitReasoning.trim(),
@@ -1364,9 +1465,9 @@ export async function streamChatCompletion(
           .filter(Boolean)
           .join('\n\n');
         const isThinking =
-          parsed.isThinking || (Boolean(roundExplicitReasoning) && !parsed.content.trim());
+          parsed.isThinking || (Boolean(roundExplicitReasoning) && !visibleContent.trim());
         callbacks.onToken({
-          content: parsed.content,
+          content: visibleContent,
           reasoning: combinedReasoning,
           isThinking,
         });
@@ -1388,6 +1489,13 @@ export async function streamChatCompletion(
           }
           accumulatedText = extracted.content;
           roundExplicitReasoning = extracted.reasoning;
+          for (const tc of extracted.toolCalls) {
+            toolCallMap.set(tc.index, {
+              id: tc.id,
+              name: tc.name,
+              arguments: tc.arguments,
+            });
+          }
           if (accumulatedText || roundExplicitReasoning) {
             emitState();
           }
@@ -1431,6 +1539,7 @@ export async function streamChatCompletion(
                 streamDone = true;
                 break;
               }
+              if (delta.toolCallDeltas) recordToolDeltas(delta.toolCallDeltas);
               if (delta.reasoningDelta) roundExplicitReasoning += delta.reasoningDelta;
               if (delta.contentDelta) accumulatedText += delta.contentDelta;
               if (delta.contentDelta || delta.reasoningDelta) emitState();
@@ -1448,6 +1557,7 @@ export async function streamChatCompletion(
               });
               return;
             }
+            if (delta.toolCallDeltas) recordToolDeltas(delta.toolCallDeltas);
             if (delta.reasoningDelta) roundExplicitReasoning += delta.reasoningDelta;
             if (delta.contentDelta) accumulatedText += delta.contentDelta;
             if (delta.contentDelta || delta.reasoningDelta) emitState();
@@ -1463,6 +1573,7 @@ export async function streamChatCompletion(
           !sawAnySseData &&
           !accumulatedText &&
           !roundExplicitReasoning &&
+          toolCallMap.size === 0 &&
           rawBodyFallback.trim()
         ) {
           const trimmedRaw = rawBodyFallback.trim();
@@ -1485,6 +1596,13 @@ export async function streamChatCompletion(
               }
               accumulatedText = extracted.content;
               roundExplicitReasoning = extracted.reasoning;
+              for (const tc of extracted.toolCalls) {
+                toolCallMap.set(tc.index, {
+                  id: tc.id,
+                  name: tc.name,
+                  arguments: tc.arguments,
+                });
+              }
               if (accumulatedText || roundExplicitReasoning) {
                 emitState();
               }
@@ -1504,16 +1622,207 @@ export async function streamChatCompletion(
         .filter(Boolean)
         .join('\n\n');
 
+      // 1. Native OpenAI tool_calls execution loop
+      const pendingNativeCalls = Array.from(toolCallMap.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([, tc]) => tc)
+        .filter((tc) => Boolean(tc.name.trim()));
+
+      if (
+        pendingNativeCalls.length > 0 &&
+        options.toolSettings &&
+        toolRoundsUsed < MAX_TOOL_ROUNDS &&
+        round < MAX_ROUNDS - 1
+      ) {
+        toolRoundsUsed += 1;
+        callbacks.onPhaseChange?.('tools');
+
+        const assistantWireCalls = pendingNativeCalls.map((tc) => ({
+          id: tc.id,
+          type: 'function' as const,
+          function: {
+            name: tc.name.trim(),
+            arguments: tc.arguments || '{}',
+          },
+        }));
+
+        workingMessages.push({
+          role: 'assistant',
+          content: finalParsed.content.trim() || null,
+          tool_calls: assistantWireCalls,
+        });
+
+        for (const call of assistantWireCalls) {
+          if (signal.aborted) return;
+          const record: ToolCallRecord = {
+            id: call.id,
+            name: call.function.name,
+            args: call.function.arguments,
+            result: '',
+            status: 'running',
+          };
+          collectedToolCalls.push(record);
+          callbacks.onToolCallUpdate?.([...collectedToolCalls], [...collectedSources]);
+
+          const result = await executeClientTool(
+            call.function.name,
+            call.function.arguments,
+            options.toolSettings,
+            signal
+          );
+          record.status = result.ok ? 'done' : 'error';
+          record.result = result.output;
+
+          if (result.sources && result.sources.length > 0) {
+            collectedSources = mergeUniqueSources(collectedSources, result.sources);
+          }
+
+          callbacks.onToolCallUpdate?.([...collectedToolCalls], [...collectedSources]);
+
+          workingMessages.push({
+            role: 'tool',
+            tool_call_id: call.id,
+            name: call.function.name,
+            content: result.output,
+          });
+        }
+
+        if (finalReasoning) accumReasoningAcrossRounds = finalReasoning;
+        callbacks.onPhaseChange?.('thinking');
+        continue;
+      }
+
+      // 2. Text-tag fallback for non-tool-calling models (`<search source="...">...</search>` / `<open_url>...</open_url>`)
+      if (
+        options.enableTextToolTags &&
+        !textTagRoundUsed &&
+        round < MAX_ROUNDS - 1
+      ) {
+        const parsedTags = parseTextToolTags(finalParsed.content);
+        if (parsedTags.length > 0) {
+          textTagRoundUsed = true;
+          callbacks.onPhaseChange?.('tools');
+
+          const newSources: SearchSourceItem[] = [];
+          const newPages: Array<{ url: string; title?: string; content: string }> = [];
+
+          for (let i = 0; i < parsedTags.length; i += 1) {
+            if (signal.aborted) return;
+            const tag = parsedTags[i];
+            const callId = `tag_${round}_${i}`;
+
+            if (tag.type === 'search') {
+              const source = tag.source || 'auto';
+              const record: ToolCallRecord = {
+                id: callId,
+                name: source === 'auto' ? 'live_search' : `search_${source}`,
+                args: JSON.stringify({ query: tag.target, source }),
+                result: '',
+                status: 'running',
+              };
+              collectedToolCalls.push(record);
+              callbacks.onToolCallUpdate?.([...collectedToolCalls], [...collectedSources]);
+
+              const searchRes = await runLiveSearch({
+                query: tag.target,
+                source,
+                limit: 5,
+                toolSettings: options.toolSettings,
+                signal,
+              });
+              record.status = searchRes.ok ? 'done' : 'error';
+              record.result = JSON.stringify({
+                query: searchRes.query,
+                sources: searchRes.sources,
+                error: searchRes.error,
+              });
+              newSources.push(...searchRes.sources);
+              collectedSources = mergeUniqueSources(collectedSources, searchRes.sources);
+              callbacks.onToolCallUpdate?.([...collectedToolCalls], [...collectedSources]);
+            } else {
+              const record: ToolCallRecord = {
+                id: callId,
+                name: 'read_webpage',
+                args: JSON.stringify({ url: tag.target }),
+                result: '',
+                status: 'running',
+              };
+              collectedToolCalls.push(record);
+              callbacks.onToolCallUpdate?.([...collectedToolCalls], [...collectedSources]);
+
+              const browseRes = await browseUrlViaProxy(tag.target, signal);
+              record.status = browseRes.ok ? 'done' : 'error';
+              record.result = JSON.stringify({
+                url: browseRes.url,
+                title: browseRes.title,
+                content: browseRes.content.slice(0, 1200),
+                error: browseRes.error,
+              });
+              if (browseRes.ok) {
+                newPages.push({
+                  url: browseRes.url,
+                  title: browseRes.title,
+                  content: browseRes.content,
+                });
+                const lower = browseRes.url.toLowerCase();
+                const kind: SearchSourceItem['source'] = lower.includes('github.com')
+                  ? 'github'
+                  : lower.includes('huggingface.co')
+                    ? 'huggingface'
+                    : lower.includes('wikipedia.org')
+                      ? 'wikipedia'
+                      : lower.includes('reddit.com')
+                        ? 'reddit'
+                        : 'web';
+                const browsedSource: SearchSourceItem = {
+                  title: browseRes.title || browseRes.url,
+                  url: browseRes.url,
+                  snippet: '',
+                  source: kind,
+                };
+                newSources.push(browsedSource);
+                collectedSources = mergeUniqueSources(collectedSources, [browsedSource]);
+              }
+              callbacks.onToolCallUpdate?.([...collectedToolCalls], [...collectedSources]);
+            }
+          }
+
+          const groundedBlock = formatSearchContextForPrompt(
+            newSources,
+            parsedTags.find((t) => t.type === 'search')?.target || 'live lookup',
+            newPages
+          );
+          if (groundedBlock) {
+            workingMessages.push({
+              role: 'assistant',
+              content: stripTextToolTags(finalParsed.content) || 'Searching live sources now.',
+            });
+            workingMessages.push({
+              role: 'user',
+              content: `${groundedBlock}\n\nNow answer my original question accurately using these verified results. Do NOT emit <search> or <open_url> tags again.`,
+            });
+            if (finalReasoning) accumReasoningAcrossRounds = finalReasoning;
+            disableToolsForCompatibility = true;
+            callbacks.onPhaseChange?.('thinking');
+            continue;
+          }
+        }
+      }
+
+      const cleanedFinalContent = options.enableTextToolTags
+        ? stripTextToolTags(finalParsed.content)
+        : finalParsed.content;
+
       // Recovery: if a thinking model (e.g. Qwen4) spent its turn only inside <think>/reasoning_content
       // with empty final content, automatically perform one follow-up turn with thinking disabled.
-      if (!finalParsed.content.trim() && finalReasoning && !retriedEmptyAfterThinking && round < MAX_ROUNDS - 1) {
+      if (!cleanedFinalContent.trim() && finalReasoning && !retriedEmptyAfterThinking && round < MAX_ROUNDS - 1) {
         retriedEmptyAfterThinking = true;
         forceDisableThinking = true;
         accumReasoningAcrossRounds = finalReasoning;
         continue;
       }
 
-      if (!finalParsed.content.trim()) {
+      if (!cleanedFinalContent.trim()) {
         callbacks.onError({
           code: 'EMPTY_RESPONSE',
           message: 'The model finished without returning an answer.',
@@ -1525,8 +1834,10 @@ export async function streamChatCompletion(
       }
 
       callbacks.onComplete({
-        content: finalParsed.content,
+        content: cleanedFinalContent,
         reasoning: finalReasoning,
+        toolCalls: collectedToolCalls.length > 0 ? collectedToolCalls : undefined,
+        sources: collectedSources.length > 0 ? collectedSources : undefined,
       });
       return;
     }

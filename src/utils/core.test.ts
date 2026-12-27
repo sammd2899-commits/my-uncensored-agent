@@ -301,11 +301,20 @@ test('toolsEngine builds OpenAI schema and executes calculator + datetime safely
     serperApiKey: '',
   };
 
-  // web_search omitted cleanly when API key is not configured
+  // Multi-source live search tools are exposed with zero API key required
   const schema = buildOpenAiToolsSchema(toolSettings);
   assert.deepEqual(
     schema.map((t) => t.function.name),
-    ['calculator', 'get_current_datetime', 'read_webpage']
+    [
+      'calculator',
+      'get_current_datetime',
+      'search_github',
+      'search_huggingface',
+      'search_wikipedia',
+      'search_reddit',
+      'web_search',
+      'read_webpage',
+    ]
   );
 
   const calcRes = await executeClientTool('calculator', '{"expression":"(5+7)*10"}', toolSettings);
@@ -1606,6 +1615,148 @@ test('dedupeEndpoints prevents duplicate id and provider_id conflict keys and me
   assert.equal(bridged.endpoints[0].defaultModel, DEFAULT_MODEL_ID);
   assert.deepEqual(bridged.removedIds, ['ep-b']);
 });
+
+test('live search utilities enforce SSRF safety, smart source routing, HTML cleanup, grounding rules, and text-tag fallback', async () => {
+  const {
+    detectSearchSources,
+    extractHtmlTitle,
+    extractSourcesFromToolCalls,
+    formatSearchContextForPrompt,
+    isPrivateIpAddress,
+    isSafePublicHttpUrl,
+    mergeUniqueSources,
+    parseTextToolTags,
+    sanitizeExternalHref,
+    stripHtmlToReadableText,
+    stripTextToolTags,
+  } = await import('./liveSearchUtils');
+  const { buildOpenAiToolsSchema } = await import('../services/toolsEngine');
+  const { DEFAULT_TOOL_SETTINGS } = await import('./storage');
+
+  // SSRF / URL safety checks
+  assert.equal(isSafePublicHttpUrl('https://github.com/ggerganov/llama.cpp').ok, true);
+  assert.equal(isSafePublicHttpUrl('http://localhost:3000/api/search').ok, false);
+  assert.equal(isSafePublicHttpUrl('http://127.0.0.1:8080/').ok, false);
+  assert.equal(isSafePublicHttpUrl('http://169.254.169.254/latest/meta-data/').ok, false);
+  assert.equal(isSafePublicHttpUrl('http://10.0.0.1/secret').ok, false);
+  assert.equal(isSafePublicHttpUrl('http://192.168.1.10/router').ok, false);
+  assert.equal(isSafePublicHttpUrl('http://172.16.0.5/internal').ok, false);
+  assert.equal(isSafePublicHttpUrl('http://0x7f000001/').ok, false);
+  assert.equal(isSafePublicHttpUrl('http://user:pass@example.com/').ok, false);
+  assert.equal(isSafePublicHttpUrl('javascript:alert(1)').ok, false);
+  assert.equal(isSafePublicHttpUrl('file:///etc/passwd').ok, false);
+  assert.equal(isSafePublicHttpUrl('http://printer.local/').ok, false);
+
+  assert.equal(isPrivateIpAddress('127.0.0.1'), true);
+  assert.equal(isPrivateIpAddress('::1'), true);
+  assert.equal(isPrivateIpAddress('::ffff:127.0.0.1'), true);
+  assert.equal(isPrivateIpAddress('169.254.169.254'), true);
+  assert.equal(isPrivateIpAddress('8.8.8.8'), false);
+  assert.equal(isPrivateIpAddress('140.82.121.4'), false);
+
+  // External link sanitization blocks XSS schemes
+  assert.equal(sanitizeExternalHref('javascript:alert(1)'), null);
+  assert.equal(sanitizeExternalHref('data:text/html,<script>alert(1)</script>'), null);
+  assert.equal(sanitizeExternalHref('https://huggingface.co/Qwen'), 'https://huggingface.co/Qwen');
+
+  // Smart source routing
+  const ghSources = detectSearchSources('best llama.cpp github repo for quantization');
+  assert.equal(ghSources.includes('github'), true);
+  const hfSources = detectSearchSources('latest qwen gguf models on hugging face');
+  assert.equal(hfSources.includes('huggingface'), true);
+  const wikiSources = detectSearchSources('history of the Byzantine Empire wikipedia');
+  assert.equal(wikiSources.includes('wikipedia'), true);
+  const redditSources = detectSearchSources('best local llm reddit discussion');
+  assert.equal(redditSources.includes('reddit'), true);
+
+  // HTML cleanup and title extraction
+  const dirtyHtml = `
+    <html>
+      <head><title>Qwen4 &amp; Heretic Guide</title><script>evil()</script><style>body{}</style></head>
+      <body>
+        <nav>Menu Skip</nav>
+        <main><h1>Hello World</h1><p>Clean &quot;readable&quot; text.</p></main>
+        <footer>Copyright 2026</footer>
+      </body>
+    </html>
+  `;
+  assert.equal(extractHtmlTitle(dirtyHtml), 'Qwen4 & Heretic Guide');
+  const cleanText = stripHtmlToReadableText(dirtyHtml, 200);
+  assert.equal(cleanText.includes('evil()'), false);
+  assert.equal(cleanText.includes('Menu Skip'), false);
+  assert.equal(cleanText.includes('Copyright 2026'), false);
+  assert.ok(cleanText.includes('Hello World'));
+  assert.ok(cleanText.includes('Clean "readable" text.'));
+
+  // Grounding prompt & dedupe
+  const deduped = mergeUniqueSources([
+    { title: 'llama.cpp', url: 'https://github.com/ggerganov/llama.cpp', snippet: 'LLM inference in C/C++', source: 'github' },
+    { title: 'dup', url: 'https://github.com/ggerganov/llama.cpp/', snippet: 'Duplicate', source: 'github' },
+    { title: 'bad', url: 'javascript:alert(1)', snippet: 'Blocked', source: 'web' },
+  ]);
+  assert.equal(deduped.length, 1);
+  const grounded = formatSearchContextForPrompt(deduped, 'llama.cpp github');
+  assert.ok(grounded.includes('https://github.com/ggerganov/llama.cpp'));
+  assert.ok(grounded.includes('STRICT CITATION RULE'));
+
+  // Text-tag fallback parsing & stripping
+  const modelText =
+    'Let me check.\n<search source="github">llama.cpp</search>\n<open_url>https://github.com/ggerganov/llama.cpp</open_url>\n<open_url>http://127.0.0.1/secret</open_url>';
+  const tags = parseTextToolTags(modelText);
+  assert.equal(tags.length, 2);
+  assert.deepEqual(tags[0], { type: 'search', source: 'github', target: 'llama.cpp' });
+  assert.deepEqual(tags[1], { type: 'browse', target: 'https://github.com/ggerganov/llama.cpp' });
+  assert.equal(stripTextToolTags(modelText), 'Let me check.');
+
+  // Recover verified Sources from persisted toolCalls records
+  const recovered = extractSourcesFromToolCalls([
+    {
+      id: 't1',
+      name: 'live_search',
+      args: '{"query":"llama.cpp"}',
+      status: 'done',
+      result: JSON.stringify({ sources: deduped }),
+    },
+    {
+      id: 't2',
+      name: 'calculator',
+      args: '{"expression":"2+2"}',
+      status: 'done',
+      result: '{"expression":"2+2","result":4}',
+    },
+  ]);
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].url, 'https://github.com/ggerganov/llama.cpp');
+
+  // Tool schema exposes zero-key multi-source search tools when Live Search is active
+  const schema = buildOpenAiToolsSchema(DEFAULT_TOOL_SETTINGS, { liveSearchActive: true });
+  const toolNames = schema.map((t) => t.function.name);
+  assert.ok(toolNames.includes('search_github'));
+  assert.ok(toolNames.includes('search_huggingface'));
+  assert.ok(toolNames.includes('search_wikipedia'));
+  assert.ok(toolNames.includes('search_reddit'));
+  assert.ok(toolNames.includes('web_search'));
+  assert.ok(toolNames.includes('read_webpage'));
+
+  // Unified web-search intent routing
+  const { detectWebSearchIntent } = await import('./liveSearchUtils');
+  const urlIntent = detectWebSearchIntent('Summarize https://github.com/ggml-org/llama.cpp please');
+  assert.equal(urlIntent.urlToRead, 'https://github.com/ggml-org/llama.cpp');
+  assert.equal(urlIntent.statusLabel, 'Reading URL...');
+
+  const ssrfIntent = detectWebSearchIntent('Read http://127.0.0.1:8080/internal');
+  assert.equal(ssrfIntent.urlToRead, null);
+
+  const ghIntent = detectWebSearchIntent('find best llama.cpp repos on github');
+  assert.equal(ghIntent.wantsGithub, true);
+  assert.equal(ghIntent.statusLabel, 'Searching GitHub...');
+
+  const redditIntent = detectWebSearchIntent('what do reddit users think of qwen4');
+  assert.equal(redditIntent.wantsRedditSite, true);
+  assert.equal(redditIntent.searchQuery.startsWith('site:reddit.com '), true);
+  assert.equal(redditIntent.statusLabel, 'Searching the web...');
+});
+
 
 
 

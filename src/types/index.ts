@@ -50,6 +50,7 @@ export interface AgentModeSettings {
   kaggleTimerEnabled: boolean;
   primaryQwenDeleted?: boolean;
   defaultImageDeleted?: boolean;
+  liveSearchEnabled?: boolean;
 }
 
 export type ThemeMode = 'dark' | 'light';
@@ -75,6 +76,21 @@ export interface ToolCallRecord {
   args: string;
   result: string;
   status: 'running' | 'done' | 'error';
+}
+
+export type SearchSourceKind =
+  | 'github'
+  | 'huggingface'
+  | 'wikipedia'
+  | 'reddit'
+  | 'web';
+
+export interface SearchSourceItem {
+  title: string;
+  url: string;
+  snippet: string;
+  source: SearchSourceKind;
+  meta?: string;
 }
 
 export interface AutonomousStep {
@@ -181,11 +197,13 @@ export interface ChatMessage {
   reasoning?: string;
   isThinking?: boolean;
   phase?: MessagePhase;
+  statusText?: string;
   originalPrompt?: string;
   optimizedPrompt?: string;
   promptUsed?: string;
   attachments?: FileAttachment[];
   toolCalls?: ToolCallRecord[];
+  sources?: SearchSourceItem[];
   autonomousSteps?: AutonomousStep[];
   generatedImage?: GeneratedImageMeta;
   endpointName?: string;
