@@ -588,6 +588,243 @@ export function createDefaultEndpoints(): CustomEndpoint[] {
   return [createPrimaryQwenEndpoint(true)];
 }
 
+function normalizeEndpointKey(value?: string | null): string {
+  return String(value || '').trim().toLowerCase();
+}
+
+function compareEndpointPriority(
+  a: CustomEndpoint,
+  b: CustomEndpoint,
+  preferredEndpointId?: string | null
+): number {
+  const aHasUrl = Boolean(String(a.url || '').trim());
+  const bHasUrl = Boolean(String(b.url || '').trim());
+  if (aHasUrl !== bHasUrl) return aHasUrl ? -1 : 1;
+
+  if (preferredEndpointId) {
+    const aPreferred = a.id === preferredEndpointId;
+    const bPreferred = b.id === preferredEndpointId;
+    if (aPreferred !== bPreferred) return aPreferred ? -1 : 1;
+  }
+
+  const aChat = a.apiMode === 'chat-completions';
+  const bChat = b.apiMode === 'chat-completions';
+  const aImg = a.apiMode === 'image-generation';
+  const bImg = b.apiMode === 'image-generation';
+  if ((aChat && bImg) || (aImg && bChat)) {
+    return aChat ? -1 : 1;
+  }
+
+  const aPrimaryModel = normalizeEndpointKey(a.defaultModel) === DEFAULT_MODEL_ID;
+  const bPrimaryModel = normalizeEndpointKey(b.defaultModel) === DEFAULT_MODEL_ID;
+  if (aPrimaryModel !== bPrimaryModel) return aPrimaryModel ? -1 : 1;
+
+  const aCanonicalId = a.id === PRIMARY_QWEN_ENDPOINT_ID;
+  const bCanonicalId = b.id === PRIMARY_QWEN_ENDPOINT_ID;
+  if (aCanonicalId !== bCanonicalId) return aCanonicalId ? -1 : 1;
+
+  const aTested = Number(a.lastTestedAt || 0);
+  const bTested = Number(b.lastTestedAt || 0);
+  if (aTested !== bTested) return bTested - aTested;
+
+  return 0;
+}
+
+function mergeCollidingEndpoints(
+  a: CustomEndpoint,
+  b: CustomEndpoint,
+  preferredEndpointId?: string | null
+): { merged: CustomEndpoint; discardedId: string | null } {
+  const [winner, loser] =
+    compareEndpointPriority(a, b, preferredEndpointId) <= 0 ? [a, b] : [b, a];
+
+  const mergedUrl = String(winner.url || '').trim() ? winner.url : loser.url;
+  const mergedApiMode =
+    winner.apiMode === 'image-generation' && loser.apiMode === 'chat-completions'
+      ? 'chat-completions'
+      : winner.apiMode;
+  const isPrimary = isPrimaryQwenEndpoint(winner) || isPrimaryQwenEndpoint(loser);
+
+  const winnerModel = String(winner.defaultModel || '').trim();
+  const loserModel = String(loser.defaultModel || '').trim();
+  const mergedDefaultModel =
+    mergedApiMode === 'chat-completions' &&
+    (!winnerModel || (isPrimary && isStalePrimaryModelId(winnerModel)))
+      ? loserModel === DEFAULT_MODEL_ID || !isStalePrimaryModelId(loserModel)
+        ? loserModel || DEFAULT_MODEL_ID
+        : DEFAULT_MODEL_ID
+      : winnerModel || loserModel;
+
+  const rawMergedModels = Array.from(
+    new Set([
+      ...(Array.isArray(winner.discoveredModels) ? winner.discoveredModels : []),
+      ...(Array.isArray(loser.discoveredModels) ? loser.discoveredModels : []),
+      ...(mergedDefaultModel ? [mergedDefaultModel] : []),
+    ])
+  ).filter(Boolean);
+  const mergedDiscoveredModels = isPrimary
+    ? Array.from(
+        new Set([
+          DEFAULT_MODEL_ID,
+          ...rawMergedModels.filter((m) => m !== DEFAULT_MODEL_ID && !isStalePrimaryModelId(m)),
+        ])
+      )
+    : rawMergedModels;
+
+  const winnerCtx = String(winner.contextLength || '').trim();
+  const loserCtx = String(loser.contextLength || '').trim();
+  const winnerCtxStale =
+    !winnerCtx || winnerCtx.toLowerCase() === 'auto' || IMAGE_DIM_REGEX.test(winnerCtx);
+  const loserCtxStale =
+    !loserCtx || loserCtx.toLowerCase() === 'auto' || IMAGE_DIM_REGEX.test(loserCtx);
+  const mergedContextLength =
+    mergedApiMode === 'image-generation'
+      ? 'Auto'
+      : !winnerCtxStale
+        ? winnerCtx
+        : !loserCtxStale
+          ? loserCtx
+          : isPrimary
+            ? DEFAULT_CONTEXT_WINDOW_STR
+            : winnerCtx || loserCtx || 'Auto';
+
+  const mergedApiKey = String(winner.apiKey || '').trim()
+    ? winner.apiKey
+    : String(loser.apiKey || '').trim()
+      ? loser.apiKey
+      : isPrimary
+        ? DEFAULT_API_KEY
+        : '';
+
+  const baseMerged: CustomEndpoint = {
+    ...winner,
+    id: winner.id || loser.id,
+    name: isPrimary ? PRIMARY_QWEN_NAME : winner.name || loser.name,
+    providerId: isPrimary
+      ? PRIMARY_QWEN_PROVIDER_ID
+      : winner.providerId || loser.providerId,
+    url: mergedUrl,
+    apiMode: mergedApiMode,
+    defaultModel: mergedDefaultModel,
+    discoveredModels: mergedDiscoveredModels,
+    contextLength: mergedContextLength,
+    defaultImageSize:
+      mergedApiMode === 'image-generation'
+        ? winner.defaultImageSize ?? loser.defaultImageSize
+        : undefined,
+    apiKey: mergedApiKey,
+    useForNewChats: Boolean(winner.useForNewChats || loser.useForNewChats),
+    discoverModels: Boolean(winner.discoverModels || loser.discoverModels),
+    isFallback: isPrimary ? false : Boolean(winner.isFallback && loser.isFallback),
+    status:
+      winner.status !== 'untested' || !String(loser.url || '').trim()
+        ? winner.status
+        : loser.status,
+    lastTestedAt: winner.lastTestedAt ?? loser.lastTestedAt,
+    lastError: winner.status === 'error' ? winner.lastError : undefined,
+  };
+
+  if (mergedApiMode !== 'image-generation') {
+    delete baseMerged.defaultImageSize;
+  }
+
+  const discardedId =
+    loser.id && baseMerged.id && normalizeEndpointKey(loser.id) !== normalizeEndpointKey(baseMerged.id)
+      ? loser.id
+      : null;
+
+  return { merged: baseMerged, discardedId };
+}
+
+/**
+ * Deduplicates endpoints by both `id` and `providerId` (case-insensitive trimmed).
+ * When two entries collide, merges them into a single row preferring:
+ *  1. Non-empty `url` (then `preferredEndpointId` if provided),
+ *  2. `apiMode: "chat-completions"` over `"image-generation"`,
+ *  3. `defaultModel: "qwen4-35b-heretic-v3"`.
+ */
+export function dedupeEndpoints(
+  endpoints: CustomEndpoint[],
+  options?: { preferredEndpointId?: string | null }
+): {
+  endpoints: CustomEndpoint[];
+  removedIds: string[];
+  changed: boolean;
+} {
+  const result: CustomEndpoint[] = [];
+  const removedIdSet = new Set<string>();
+  let changed = false;
+
+  for (const raw of endpoints) {
+    if (!raw || typeof raw !== 'object') {
+      changed = true;
+      continue;
+    }
+
+    const rawIdKey = normalizeEndpointKey(raw.id);
+    const rawProviderKey = normalizeEndpointKey(raw.providerId);
+
+    const matchIndices: number[] = [];
+    for (let i = 0; i < result.length; i++) {
+      const existing = result[i];
+      const existingIdKey = normalizeEndpointKey(existing.id);
+      const existingProviderKey = normalizeEndpointKey(existing.providerId);
+      const idMatches = Boolean(rawIdKey && existingIdKey && rawIdKey === existingIdKey);
+      const providerMatches = Boolean(
+        rawProviderKey && existingProviderKey && rawProviderKey === existingProviderKey
+      );
+      if (idMatches || providerMatches) {
+        matchIndices.push(i);
+      }
+    }
+
+    if (matchIndices.length === 0) {
+      result.push(raw);
+      continue;
+    }
+
+    changed = true;
+    // Merge all colliding rows (handles the bridge case where incoming row matches one by id and another by providerId)
+    let combined = raw;
+    const removedHere: string[] = [];
+    for (let m = matchIndices.length - 1; m >= 0; m--) {
+      const idx = matchIndices[m];
+      const existing = result[idx];
+      result.splice(idx, 1);
+      const { merged, discardedId } = mergeCollidingEndpoints(
+        combined,
+        existing,
+        options?.preferredEndpointId
+      );
+      if (discardedId) removedHere.push(discardedId);
+      // Also record if `combined`'s previous id was superseded
+      if (
+        combined.id &&
+        merged.id &&
+        normalizeEndpointKey(combined.id) !== normalizeEndpointKey(merged.id)
+      ) {
+        removedHere.push(combined.id);
+      }
+      combined = merged;
+    }
+
+    result.push(combined);
+    for (const id of removedHere) {
+      if (normalizeEndpointKey(id) !== normalizeEndpointKey(combined.id)) {
+        removedIdSet.add(id);
+      }
+    }
+  }
+
+  // Never mark a surviving row's id for deletion
+  const survivingIdKeys = new Set(result.map((ep) => normalizeEndpointKey(ep.id)));
+  const removedIds = Array.from(removedIdSet).filter(
+    (id) => !survivingIdKeys.has(normalizeEndpointKey(id))
+  );
+
+  return { endpoints: result, removedIds, changed };
+}
+
 export function migrateEndpoints(endpoints: CustomEndpoint[]): {
   endpoints: CustomEndpoint[];
   changed: boolean;
@@ -682,7 +919,19 @@ export function migrateEndpoints(endpoints: CustomEndpoint[]): {
     return ep;
   });
 
-  return { endpoints: migrated, changed, removedIds, replacedIds };
+  const deduped = dedupeEndpoints(migrated);
+  const allRemovedIds = Array.from(new Set([...removedIds, ...deduped.removedIds]));
+  const survivingIdKeys = new Set(deduped.endpoints.map((ep) => normalizeEndpointKey(ep.id)));
+  const uniqueReplacedIds = Array.from(new Set(replacedIds)).filter(
+    (id) => !survivingIdKeys.has(normalizeEndpointKey(id))
+  );
+
+  return {
+    endpoints: deduped.endpoints,
+    changed: changed || deduped.changed,
+    removedIds: allRemovedIds.filter((id) => !survivingIdKeys.has(normalizeEndpointKey(id))),
+    replacedIds: uniqueReplacedIds,
+  };
 }
 
 export function migrateChats(chats: ChatSession[]): {
@@ -808,16 +1057,19 @@ export function loadEndpoints(userId?: string | null): CustomEndpoint[] {
     return ensureDefaultEndpoints([], { primaryQwenDeleted: primaryDeleted });
   }
   const { endpoints: migrated, changed } = migrateEndpoints(stored);
-  const ensured = ensureDefaultEndpoints(migrated, { primaryQwenDeleted: primaryDeleted });
-  const didChange = changed || ensured.length !== migrated.length;
+  const ensured = dedupeEndpoints(
+    ensureDefaultEndpoints(migrated, { primaryQwenDeleted: primaryDeleted })
+  );
+  const didChange = changed || ensured.changed || ensured.endpoints.length !== migrated.length;
   if (didChange) {
-    saveEndpoints(ensured, userId);
+    saveEndpoints(ensured.endpoints, userId);
   }
-  return ensured;
+  return ensured.endpoints;
 }
 
 export function saveEndpoints(endpoints: CustomEndpoint[], userId?: string | null): void {
-  safeWriteJson(STORAGE_KEYS.ENDPOINTS, endpoints, userId);
+  const deduped = dedupeEndpoints(endpoints).endpoints;
+  safeWriteJson(STORAGE_KEYS.ENDPOINTS, deduped, userId);
 }
 
 export function loadChats(userId?: string | null): ChatSession[] {

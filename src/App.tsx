@@ -43,6 +43,7 @@ import {
   createDefaultEndpoints,
   createPrimaryQwenEndpoint,
   cycleThinkingMode,
+  dedupeEndpoints,
   ensureDefaultEndpoints,
   isBuiltinPresetEndpoint,
   isPrimaryQwenEndpoint,
@@ -607,23 +608,25 @@ export default function App() {
         primaryQwenDeleted: primaryDeleted,
       });
       const preservedMerge = mergePreservingSavedUrls(rawEnsuredEndpoints);
-      const ensuredEndpoints = preservedMerge.endpoints;
+      const dedupedMerge = dedupeEndpoints(preservedMerge.endpoints);
+      const ensuredEndpoints = dedupedMerge.endpoints;
       setEndpoints(ensuredEndpoints);
+      const obsoleteIds = Array.from(
+        new Set([...epMigration.removedIds, ...epMigration.replacedIds, ...dedupedMerge.removedIds])
+      );
       const didRepairOrAdd =
         epMigration.changed ||
+        dedupedMerge.changed ||
+        obsoleteIds.length > 0 ||
         rawEnsuredEndpoints.length !== epMigration.endpoints.length ||
         preservedMerge.preservedAny;
       if (didRepairOrAdd) {
         saveEndpoints(ensuredEndpoints, authUser.id);
       }
-      const obsoleteIds = [...epMigration.removedIds, ...epMigration.replacedIds];
-      if (obsoleteIds.length > 0) {
-        for (const obsoleteId of obsoleteIds) {
-          void deleteEndpointFromSupabase(supabaseConfig, authUser.id, obsoleteId).catch(() => {});
-        }
-      }
-      if (didRepairOrAdd) {
-        void pushEndpointsToSupabase(supabaseConfig, authUser.id, ensuredEndpoints).catch(() => {});
+      if (obsoleteIds.length > 0 || didRepairOrAdd) {
+        void pushEndpointsToSupabase(supabaseConfig, authUser.id, ensuredEndpoints, {
+          deleteObsoleteIds: obsoleteIds,
+        }).catch(() => {});
       }
       const preferred =
         ensuredEndpoints.find((e) => e.useForNewChats) ?? ensuredEndpoints[0];
@@ -1075,17 +1078,22 @@ export default function App() {
           ep.id === saved.id ? ep : { ...ep, isFallback: false }
         );
       }
+      const deduped = dedupeEndpoints(next, { preferredEndpointId: saved.id });
+      const cleanNext = deduped.endpoints;
       // Persist immediately to scoped localStorage and Supabase so stale pulls can't revert the URL
       if (!sharedChatId && (!supabaseEnabled || activeUserId)) {
-        saveEndpoints(next, activeUserId);
+        saveEndpoints(cleanNext, activeUserId);
       }
       if (supabaseEnabled && authUser?.id) {
-        void pushEndpointsToSupabase(supabaseConfig, authUser.id, next).catch((err) => {
+        void pushEndpointsToSupabase(supabaseConfig, authUser.id, cleanNext, {
+          preferredEndpointId: saved.id,
+          deleteObsoleteIds: deduped.removedIds,
+        }).catch((err) => {
           const msg = err instanceof Error ? err.message : 'Cloud sync failed.';
           addToast('error', `URL saved on this device, but cloud sync failed: ${msg}`);
         });
       }
-      return next;
+      return cleanNext;
     });
 
     if (saved.useForNewChats || saved.id === selectedEndpointId || !selectedEndpointId) {
@@ -1179,13 +1187,18 @@ export default function App() {
             targetPrimary,
             ...prev.map((ep) => ({ ...ep, useForNewChats: false })),
           ];
+      const deduped = dedupeEndpoints(next, { preferredEndpointId: targetPrimary.id });
+      const cleanNext = deduped.endpoints;
       if (!sharedChatId && (!supabaseEnabled || activeUserId)) {
-        saveEndpoints(next, activeUserId);
+        saveEndpoints(cleanNext, activeUserId);
       }
       if (supabaseEnabled && authUser?.id) {
-        void pushEndpointsToSupabase(supabaseConfig, authUser.id, next).catch(() => {});
+        void pushEndpointsToSupabase(supabaseConfig, authUser.id, cleanNext, {
+          preferredEndpointId: targetPrimary.id,
+          deleteObsoleteIds: deduped.removedIds,
+        }).catch(() => {});
       }
-      return next;
+      return cleanNext;
     });
 
     setSelectedEndpointId(targetPrimary.id);

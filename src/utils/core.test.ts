@@ -1439,4 +1439,173 @@ test('multi-user localStorage and IndexedDB isolation strictly namespaces keys b
   }
 });
 
+test('dedupeEndpoints prevents duplicate id and provider_id conflict keys and merges by priority', async () => {
+  const {
+    DEFAULT_MODEL_ID,
+    PRIMARY_QWEN_ENDPOINT_ID,
+    PRIMARY_QWEN_NAME,
+    PRIMARY_QWEN_PROVIDER_ID,
+    dedupeEndpoints,
+    migrateEndpoints,
+  } = await import('./storage');
+
+  // 1. Multiple old default endpoints migrate into ONE unique row with all discarded IDs reported
+  const multiLegacy = migrateEndpoints([
+    {
+      id: 'ep-kaggle-qwen-27b',
+      name: 'Legacy 1',
+      providerId: 'kaggle-qwen-27b',
+      url: '',
+      apiMode: 'chat-completions',
+      defaultModel: 'huihui-qwen3.8-27b',
+      discoveredModels: ['huihui-qwen3.8-27b'],
+      contextLength: '49152',
+      apiKey: 'lm-studio',
+      useForNewChats: false,
+      discoverModels: true,
+      status: 'untested',
+    },
+    {
+      id: 'ep-kaggle-qwen4-35b',
+      name: 'Legacy 2',
+      providerId: 'kaggle-qwen4-35b',
+      url: 'https://live-tunnel.ngrok-free.app/v1',
+      apiMode: 'chat-completions',
+      defaultModel: 'qwen4-35b-a3b-unbound',
+      discoveredModels: ['qwen4-35b-a3b-unbound'],
+      contextLength: '131072',
+      apiKey: 'custom-key',
+      useForNewChats: true,
+      discoverModels: true,
+      status: 'connected',
+    },
+    {
+      id: PRIMARY_QWEN_ENDPOINT_ID,
+      name: PRIMARY_QWEN_NAME,
+      providerId: PRIMARY_QWEN_PROVIDER_ID,
+      url: '',
+      apiMode: 'image-generation',
+      defaultModel: 'old-image-model',
+      discoveredModels: ['old-image-model'],
+      contextLength: 'Auto',
+      apiKey: 'lm-studio',
+      useForNewChats: false,
+      discoverModels: true,
+      status: 'untested',
+    },
+  ]);
+
+  assert.equal(multiLegacy.changed, true);
+  assert.equal(multiLegacy.endpoints.length, 1);
+  assert.equal(multiLegacy.endpoints[0].id, PRIMARY_QWEN_ENDPOINT_ID);
+  assert.equal(multiLegacy.endpoints[0].providerId, PRIMARY_QWEN_PROVIDER_ID);
+  assert.equal(multiLegacy.endpoints[0].url, 'https://live-tunnel.ngrok-free.app/v1');
+  assert.equal(multiLegacy.endpoints[0].apiMode, 'chat-completions');
+  assert.equal(multiLegacy.endpoints[0].defaultModel, DEFAULT_MODEL_ID);
+  assert.equal(multiLegacy.endpoints[0].contextLength, '32768');
+  assert.equal(multiLegacy.endpoints[0].apiKey, 'custom-key');
+  assert.equal(multiLegacy.endpoints[0].useForNewChats, true);
+  assert.deepEqual(
+    multiLegacy.replacedIds.sort(),
+    ['ep-kaggle-qwen-27b', 'ep-kaggle-qwen4-35b'].sort()
+  );
+
+  // 2. Case-insensitive providerId collision with different IDs keeps non-empty URL & chat-completions and returns duplicate ID
+  const dupByProvider = dedupeEndpoints([
+    {
+      id: 'ep-dup-empty',
+      name: PRIMARY_QWEN_NAME,
+      providerId: '  KAGGLE-QWEN4-HERETIC-V3  ',
+      url: '',
+      apiMode: 'image-generation',
+      defaultModel: 'some-image-model',
+      discoveredModels: [],
+      contextLength: 'Auto',
+      apiKey: '',
+      useForNewChats: false,
+      discoverModels: true,
+      status: 'untested',
+    },
+    {
+      id: 'ep-dup-active',
+      name: PRIMARY_QWEN_NAME,
+      providerId: 'kaggle-qwen4-heretic-v3',
+      url: 'https://active.ngrok-free.app/v1',
+      apiMode: 'chat-completions',
+      defaultModel: DEFAULT_MODEL_ID,
+      discoveredModels: [DEFAULT_MODEL_ID],
+      contextLength: '32768',
+      apiKey: 'lm-studio',
+      useForNewChats: true,
+      discoverModels: true,
+      status: 'connected',
+    },
+  ]);
+
+  assert.equal(dupByProvider.changed, true);
+  assert.equal(dupByProvider.endpoints.length, 1);
+  assert.equal(dupByProvider.endpoints[0].id, 'ep-dup-active');
+  assert.equal(dupByProvider.endpoints[0].url, 'https://active.ngrok-free.app/v1');
+  assert.equal(dupByProvider.endpoints[0].apiMode, 'chat-completions');
+  assert.deepEqual(dupByProvider.removedIds, ['ep-dup-empty']);
+
+  // 3. Bridge collision (row C matches A by id and B by providerId) merges all 3 into 1 row
+  const bridged = dedupeEndpoints(
+    [
+      {
+        id: 'ep-a',
+        name: 'Custom A',
+        providerId: 'prov-a',
+        url: 'https://a.example/v1',
+        apiMode: 'image-generation',
+        defaultModel: 'img-a',
+        discoveredModels: [],
+        contextLength: 'Auto',
+        apiKey: '',
+        useForNewChats: false,
+        discoverModels: true,
+        status: 'untested',
+      },
+      {
+        id: 'ep-b',
+        name: 'Custom B',
+        providerId: 'prov-b',
+        url: 'https://b.example/v1',
+        apiMode: 'chat-completions',
+        defaultModel: 'chat-b',
+        discoveredModels: [],
+        contextLength: '32768',
+        apiKey: 'key-b',
+        useForNewChats: true,
+        discoverModels: true,
+        status: 'connected',
+      },
+      {
+        id: 'ep-a',
+        name: 'Custom Bridge',
+        providerId: 'prov-b',
+        url: 'https://edited.example/v1',
+        apiMode: 'chat-completions',
+        defaultModel: DEFAULT_MODEL_ID,
+        discoveredModels: [DEFAULT_MODEL_ID],
+        contextLength: '32768',
+        apiKey: 'key-edited',
+        useForNewChats: true,
+        discoverModels: true,
+        status: 'untested',
+      },
+    ],
+    { preferredEndpointId: 'ep-a' }
+  );
+
+  assert.equal(bridged.changed, true);
+  assert.equal(bridged.endpoints.length, 1);
+  assert.equal(bridged.endpoints[0].id, 'ep-a');
+  assert.equal(bridged.endpoints[0].url, 'https://edited.example/v1');
+  assert.equal(bridged.endpoints[0].apiMode, 'chat-completions');
+  assert.equal(bridged.endpoints[0].defaultModel, DEFAULT_MODEL_ID);
+  assert.deepEqual(bridged.removedIds, ['ep-b']);
+});
+
+
 

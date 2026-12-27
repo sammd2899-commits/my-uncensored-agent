@@ -29,6 +29,7 @@ import {
   DEFAULT_SECURITY_SETTINGS,
   DEFAULT_TOOL_SETTINGS,
   MACHIAVELLI_PERSONA_ID,
+  dedupeEndpoints,
   normalizeAgentSettings,
 } from '../utils/storage';
 import {
@@ -1093,11 +1094,47 @@ export async function pullAllFromSupabase(
 export async function pushEndpointsToSupabase(
   config: SupabaseConfig,
   userId: string,
-  endpoints: CustomEndpoint[]
+  endpoints: CustomEndpoint[],
+  options?: { preferredEndpointId?: string | null; deleteObsoleteIds?: string[] }
 ): Promise<void> {
   const client = getSupabaseClient(config);
-  if (!client || !userId || endpoints.length === 0) return;
-  const rows = endpoints.map((ep) => ({
+  if (!client || !userId || (endpoints.length === 0 && !options?.deleteObsoleteIds?.length)) return;
+
+  const deduped = dedupeEndpoints(endpoints, {
+    preferredEndpointId: options?.preferredEndpointId,
+  });
+
+  // Final belt-and-suspenders guard guaranteeing unique id & provider_id conflict keys
+  const seenIds = new Set<string>();
+  const seenProviderIds = new Set<string>();
+  const uniqueEndpoints: CustomEndpoint[] = [];
+  for (const ep of deduped.endpoints) {
+    const idKey = String(ep.id || '').trim().toLowerCase();
+    const providerKey = String(ep.providerId || '').trim().toLowerCase();
+    if (!idKey || seenIds.has(idKey) || (providerKey && seenProviderIds.has(providerKey))) {
+      continue;
+    }
+    seenIds.add(idKey);
+    if (providerKey) seenProviderIds.add(providerKey);
+    uniqueEndpoints.push(ep);
+  }
+
+  const obsoleteIds = Array.from(
+    new Set([...(options?.deleteObsoleteIds || []), ...deduped.removedIds])
+  ).filter((id) => id && !seenIds.has(String(id).trim().toLowerCase()));
+
+  // Remove duplicate/obsolete rows for this user before upsert so unique(user_id, provider_id) cannot collide
+  if (obsoleteIds.length > 0) {
+    await client
+      .from('endpoints')
+      .delete()
+      .eq('user_id', userId)
+      .in('id', obsoleteIds);
+  }
+
+  if (uniqueEndpoints.length === 0) return;
+
+  const rows = uniqueEndpoints.map((ep) => ({
     id: ep.id,
     user_id: userId,
     name: ep.name,
