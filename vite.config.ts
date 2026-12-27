@@ -29,11 +29,25 @@ function attachWebSearchMiddleware(
       return;
     }
 
+    if (req.method === 'GET') {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(
+        JSON.stringify({
+          ok: true,
+          hasTavily: Boolean((process.env.TAVILY_API_KEY || '').trim()),
+          hasGithub: Boolean((process.env.GITHUB_TOKEN || '').trim()),
+        })
+      );
+      return;
+    }
+
     if (req.method !== 'POST') {
       res.statusCode = 405;
       res.setHeader('Content-Type', 'application/json');
       res.setHeader('Cache-Control', 'no-store');
-      res.end(JSON.stringify({ok: false, action: 'unknown', error: 'Method not allowed. Use POST.'}));
+      res.end(JSON.stringify({ok: false, action: 'unknown', error: 'Method not allowed. Use GET or POST.'}));
       return;
     }
 

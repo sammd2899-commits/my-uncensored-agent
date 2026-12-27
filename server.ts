@@ -931,6 +931,14 @@ app.post('/api/browse', (req, res) => {
   });
 });
 
+app.get('/api/web-search', (_req, res) => {
+  res.status(200).json({
+    ok: true,
+    hasTavily: Boolean((process.env.TAVILY_API_KEY || '').trim()),
+    hasGithub: Boolean((process.env.GITHUB_TOKEN || '').trim()),
+  });
+});
+
 app.post('/api/web-search', (req, res) => {
   void handleWebSearchAction((req.body ?? {}) as WebSearchRequestBody)
     .then((result) => {

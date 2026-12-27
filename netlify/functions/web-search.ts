@@ -256,6 +256,56 @@ function truncateCleanly(text: string, maxChars = MAX_READ_CHARS): { content: st
 // Action: "search" (Tavily -> Serper -> DuckDuckGo Lite (+ GitHub) -> Jina if keyed -> Wikipedia)
 // ---------------------------------------------------------------------------
 
+const GITHUB_FILLER_WORDS = new Set([
+  'search',
+  'github',
+  'find',
+  'show',
+  'give',
+  'me',
+  'best',
+  'top',
+  'repo',
+  'repos',
+  'repository',
+  'repositories',
+  'on',
+  'for',
+  'about',
+  'please',
+  'url',
+  'urls',
+  'links',
+  'live',
+  'and',
+  'the',
+  'a',
+  'an',
+  'in',
+  'of',
+  'to',
+  'with',
+]);
+
+export function cleanGithubQuery(raw: string): string {
+  const tokens = raw
+    .trim()
+    .replace(/[^\p{L}\p{N}._+/\-#\s]/gu, ' ')
+    .split(/\s+/)
+    .map((t) => t.replace(/^[-._+]+|[-._+]+$/g, ''))
+    .filter(Boolean);
+
+  const filtered = tokens.filter((t) => !GITHUB_FILLER_WORDS.has(t.toLowerCase()));
+  const chosen = (filtered.length > 0 ? filtered : tokens).slice(0, 5);
+  return chosen.join(' ') || raw.trim();
+}
+
+function getGithubRetryQuery(cleanedQuery: string): string | null {
+  const parts = cleanedQuery.split(/\s+/).filter(Boolean);
+  if (parts.length <= 2) return null;
+  return parts.slice(0, 2).join(' ');
+}
+
 function isGithubSearchQuery(query: string): boolean {
   return /\b(github|repo|repos|repository|repositories|package|packages|open[- ]source|release|issue|issues|cve|exploit|poc|library|sdk)\b/i.test(
     query
@@ -370,6 +420,47 @@ async function searchDuckDuckGoLite(query: string, maxResults: number): Promise<
   return parseDuckDuckGoLiteHtml(html, maxResults);
 }
 
+async function fetchGithubRepoItems(
+  ghQuery: string,
+  maxResults: number,
+  headers: Record<string, string>
+): Promise<{
+  ok: boolean;
+  status: number;
+  items: Array<{
+    name?: string;
+    full_name?: string;
+    html_url?: string;
+    description?: string;
+    stargazers_count?: number;
+    language?: string | null;
+    updated_at?: string;
+  }>;
+}> {
+  const res = await fetch(
+    `https://api.github.com/search/repositories?q=${encodeURIComponent(ghQuery)}&sort=stars&per_page=${maxResults}`,
+    {
+      headers,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    }
+  );
+  if (!res.ok) {
+    return { ok: false, status: res.status, items: [] };
+  }
+  const json = (await res.json()) as {
+    items?: Array<{
+      name?: string;
+      full_name?: string;
+      html_url?: string;
+      description?: string;
+      stargazers_count?: number;
+      language?: string | null;
+      updated_at?: string;
+    }>;
+  };
+  return { ok: true, status: res.status, items: json.items || [] };
+}
+
 async function searchGithubReposForSearch(query: string, maxResults: number): Promise<SearchResultItem[]> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
@@ -380,31 +471,16 @@ async function searchGithubReposForSearch(query: string, maxResults: number): Pr
   if (ghToken) {
     headers.Authorization = `Bearer ${ghToken}`;
   }
-  const cleaned =
-    query
-      .replace(/\b(on\s+)?github\b/gi, ' ')
-      .replace(/\b(best|top|latest|repo|repos|repository|repositories)\b/gi, ' ')
-      .replace(/\s+/g, ' ')
-      .trim() || query.trim();
-
-  const res = await fetch(
-    `https://api.github.com/search/repositories?q=${encodeURIComponent(cleaned)}&sort=stars&order=desc&per_page=${maxResults}`,
-    {
-      headers,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  const cleaned = cleanGithubQuery(query);
+  let res = await fetchGithubRepoItems(cleaned, maxResults, headers);
+  if (res.ok && res.items.length === 0) {
+    const retryQuery = getGithubRetryQuery(cleaned);
+    if (retryQuery) {
+      res = await fetchGithubRepoItems(retryQuery, maxResults, headers);
     }
-  );
+  }
   if (!res.ok) return [];
-  const json = (await res.json()) as {
-    items?: Array<{
-      full_name?: string;
-      html_url?: string;
-      description?: string;
-      stargazers_count?: number;
-      language?: string | null;
-    }>;
-  };
-  return (json.items || [])
+  return res.items
     .slice(0, maxResults)
     .map((r): SearchResultItem | null => {
       const safe = sanitizeHttpUrl(r.html_url);
@@ -853,24 +929,11 @@ async function executeGithubSearch(
     headers.Authorization = `Bearer ${ghToken}`;
   }
 
-  const cleanedQuery =
-    query
-      .replace(/\b(on\s+)?github\b/gi, ' ')
-      .replace(/\b(best|top|latest|repo|repos|repository|repositories)\b/gi, ' ')
-      .replace(/\s+/g, ' ')
-      .trim() || query.trim();
-
+  const cleanedQuery = cleanGithubQuery(query);
   const wantsIssues = /\b(issue|issues|bug|error|cve|exploit|poc|fix|pr|pull request)\b/i.test(query);
 
   try {
-    const reposUrl = `https://api.github.com/search/repositories?q=${encodeURIComponent(
-      cleanedQuery
-    )}&sort=stars&order=desc&per_page=${maxResults}`;
-
-    const repoFetch = fetch(reposUrl, {
-      headers,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    const repoFetch = fetchGithubRepoItems(cleanedQuery, maxResults, headers);
 
     const issueFetch = wantsIssues
       ? fetch(
@@ -882,7 +945,7 @@ async function executeGithubSearch(
         ).catch(() => null)
       : Promise.resolve(null);
 
-    const [repoRes, issueRes] = await Promise.all([repoFetch, issueFetch]);
+    let [repoRes, issueRes] = await Promise.all([repoFetch, issueFetch]);
     if (!repoRes.ok) {
       return {
         status: repoRes.status >= 400 && repoRes.status < 600 ? repoRes.status : 502,
@@ -897,19 +960,17 @@ async function executeGithubSearch(
       };
     }
 
-    const repoJson = (await repoRes.json()) as {
-      items?: Array<{
-        name?: string;
-        full_name?: string;
-        html_url?: string;
-        description?: string;
-        stargazers_count?: number;
-        language?: string | null;
-        updated_at?: string;
-      }>;
-    };
+    if (repoRes.items.length === 0) {
+      const retryQuery = getGithubRetryQuery(cleanedQuery);
+      if (retryQuery) {
+        const retried = await fetchGithubRepoItems(retryQuery, maxResults, headers);
+        if (retried.ok && retried.items.length > 0) {
+          repoRes = retried;
+        }
+      }
+    }
 
-    const results: GithubRepoResult[] = (repoJson.items || [])
+    const results: GithubRepoResult[] = repoRes.items
       .slice(0, maxResults)
       .map((r): GithubRepoResult | null => {
         const safeUrl = sanitizeHttpUrl(r.html_url);
@@ -1045,11 +1106,11 @@ export async function handleWebSearchAction(
   };
 }
 
-// Netlify Functions v1 (event/context) compatible export
-export async function handler(event: {
+// Standard Netlify Functions v1 export (universally supported, zero extra deps)
+export const handler = async (event: {
   httpMethod?: string;
   body?: string | null;
-}): Promise<{ statusCode: number; headers: Record<string, string>; body: string }> {
+}): Promise<{ statusCode: number; headers: Record<string, string>; body: string }> => {
   const corsHeaders = {
     'Content-Type': 'application/json',
     'Cache-Control': 'no-store',
@@ -1058,11 +1119,24 @@ export async function handler(event: {
   if (event.httpMethod === 'OPTIONS') {
     return { statusCode: 204, headers: corsHeaders, body: '' };
   }
+
+  if (event.httpMethod === 'GET') {
+    return {
+      statusCode: 200,
+      headers: corsHeaders,
+      body: JSON.stringify({
+        ok: true,
+        hasTavily: Boolean((process.env.TAVILY_API_KEY || '').trim()),
+        hasGithub: Boolean((process.env.GITHUB_TOKEN || '').trim()),
+      }),
+    };
+  }
+
   if (event.httpMethod !== 'POST') {
     return {
       statusCode: 405,
       headers: corsHeaders,
-      body: JSON.stringify({ ok: false, action: 'unknown', error: 'Method not allowed. Use POST.' }),
+      body: JSON.stringify({ ok: false, action: 'unknown', error: 'Method not allowed. Use GET or POST.' }),
     };
   }
 
@@ -1083,31 +1157,5 @@ export async function handler(event: {
     headers: corsHeaders,
     body: JSON.stringify(result.body),
   };
-}
+};
 
-// Netlify Functions v2 (Web Request -> Response) compatible default export
-export default async function webSearchFunction(req: Request): Promise<Response> {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204 });
-  }
-  if (req.method !== 'POST') {
-    return new Response(
-      JSON.stringify({ ok: false, action: 'unknown', error: 'Method not allowed. Use POST.' }),
-      { status: 405, headers: { 'Content-Type': 'application/json' } }
-    );
-  }
-  let parsed: WebSearchRequestBody = {};
-  try {
-    parsed = (await req.json()) as WebSearchRequestBody;
-  } catch {
-    return new Response(
-      JSON.stringify({ ok: false, action: 'unknown', error: 'Invalid JSON request body.' }),
-      { status: 400, headers: { 'Content-Type': 'application/json' } }
-    );
-  }
-  const result = await handleWebSearchAction(parsed);
-  return new Response(JSON.stringify(result.body), {
-    status: result.status,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-  });
-}

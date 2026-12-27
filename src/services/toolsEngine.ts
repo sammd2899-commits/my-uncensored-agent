@@ -221,6 +221,111 @@ export function buildOpenAiToolsSchema(
  * Calls the lightweight server proxy `/api/search` (with direct public API fallback only
  * if running purely static without server.ts).
  */
+const GITHUB_FILLER_WORDS = new Set([
+  'search',
+  'github',
+  'find',
+  'show',
+  'give',
+  'me',
+  'best',
+  'top',
+  'repo',
+  'repos',
+  'repository',
+  'repositories',
+  'on',
+  'for',
+  'about',
+  'please',
+  'url',
+  'urls',
+  'links',
+  'live',
+  'and',
+  'the',
+  'a',
+  'an',
+  'in',
+  'of',
+  'to',
+  'with',
+]);
+
+export function cleanGithubQuery(raw: string): string {
+  const tokens = raw
+    .trim()
+    .replace(/[^\p{L}\p{N}._+/\-#\s]/gu, ' ')
+    .split(/\s+/)
+    .map((t) => t.replace(/^[-._+]+|[-._+]+$/g, ''))
+    .filter(Boolean);
+
+  const filtered = tokens.filter((t) => !GITHUB_FILLER_WORDS.has(t.toLowerCase()));
+  const chosen = (filtered.length > 0 ? filtered : tokens).slice(0, 5);
+  return chosen.join(' ') || raw.trim();
+}
+
+function getGithubRetryQuery(cleanedQuery: string): string | null {
+  const parts = cleanedQuery.split(/\s+/).filter(Boolean);
+  if (parts.length <= 2) return null;
+  return parts.slice(0, 2).join(' ');
+}
+
+function isJsonResponse(res: Response): boolean {
+  return Boolean(res.headers.get('content-type')?.toLowerCase().includes('application/json'));
+}
+
+function getWebSearchEndpoints(): string[] {
+  const isNetlifyProd =
+    typeof window !== 'undefined' && /\.netlify\.app$/i.test(window.location.hostname);
+  return isNetlifyProd
+    ? ['/.netlify/functions/web-search', '/api/web-search']
+    : ['/api/web-search', '/.netlify/functions/web-search'];
+}
+
+interface DirectGithubRepoItem {
+  name?: string;
+  full_name?: string;
+  html_url?: string;
+  description?: string;
+  stargazers_count?: number;
+  language?: string | null;
+  updated_at?: string;
+}
+
+async function fetchDirectGithubRepos(
+  rawQuery: string,
+  perPage: number,
+  signal?: AbortSignal
+): Promise<DirectGithubRepoItem[]> {
+  const cleaned = cleanGithubQuery(rawQuery);
+  const runFetch = async (q: string): Promise<DirectGithubRepoItem[] | null> => {
+    const res = await fetch(
+      `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&per_page=${perPage}`,
+      { headers: { Accept: 'application/vnd.github+json' }, signal }
+    );
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      console.error(
+        `[LiveSearch] GitHub API fallback failed (${res.status}) for "${q}":`,
+        errText.slice(0, 300)
+      );
+      return null;
+    }
+    const json = (await res.json()) as { items?: DirectGithubRepoItem[] };
+    return json.items || [];
+  };
+
+  let items = await runFetch(cleaned);
+  if (items && items.length === 0) {
+    const retryQuery = getGithubRetryQuery(cleaned);
+    if (retryQuery) {
+      items = await runFetch(retryQuery);
+    }
+  }
+  return items || [];
+}
+
 export async function runLiveSearch(params: {
   query: string;
   source?: SearchSourceType;
@@ -255,7 +360,7 @@ export async function runLiveSearch(params: {
       signal: params.signal,
     });
 
-    if (res.ok) {
+    if (res.ok && isJsonResponse(res)) {
       const json = (await res.json()) as LiveSearchResponse;
       return {
         ...json,
@@ -263,20 +368,85 @@ export async function runLiveSearch(params: {
       };
     }
 
-    const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
-    if (res.status !== 404 && res.status !== 405) {
+    const contentType = res.headers.get('content-type') || 'unknown';
+    const bodyText = await res.text().catch(() => '');
+    console.error(
+      `[LiveSearch] /api/search failed (HTTP ${res.status}, content-type: ${contentType}):`,
+      bodyText.slice(0, 300)
+    );
+
+    if (res.status !== 404 && res.status !== 405 && isJsonResponse(res)) {
+      let errMessage = `Live search failed (HTTP ${res.status}).`;
+      try {
+        const errJson = JSON.parse(bodyText) as { error?: string };
+        if (errJson?.error) errMessage = errJson.error;
+      } catch {
+        // Keep status message
+      }
       return {
         ok: false,
         query,
         sources: [],
-        error: errJson?.error || `Live search failed (HTTP ${res.status}).`,
+        error: errMessage,
       };
     }
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
       throw err;
     }
-    // Fall through to CORS-friendly public API fallback if proxy isn't reachable
+    console.error('[LiveSearch] /api/search network error:', err);
+  }
+
+  // Try unified serverless endpoint (Netlify Functions / Vite / Express) before direct browser APIs
+  try {
+    const unified = await callWebSearchEndpoint(
+      {
+        action: source === 'github' ? 'github' : 'search',
+        query: source === 'reddit' && !/site:reddit\.com/i.test(query) ? `site:reddit.com ${query}` : query,
+        maxResults: limit,
+      },
+      params.signal
+    );
+    if (unified.ok && Array.isArray(unified.results) && unified.results.length > 0) {
+      const mapped: SearchSource[] = [];
+      for (const item of unified.results) {
+        const safeUrl = sanitizeExternalHref(item?.url);
+        if (!safeUrl) continue;
+        const lowerUrl = safeUrl.toLowerCase();
+        const inferredSource: SearchSource['source'] =
+          source === 'github' || lowerUrl.includes('github.com')
+            ? 'github'
+            : lowerUrl.includes('huggingface.co')
+              ? 'huggingface'
+              : lowerUrl.includes('wikipedia.org')
+                ? 'wikipedia'
+                : lowerUrl.includes('reddit.com')
+                  ? 'reddit'
+                  : 'web';
+        mapped.push({
+          title: item.full_name || item.title || item.name || safeUrl,
+          url: safeUrl,
+          snippet: item.description || item.snippet || '',
+          source: inferredSource,
+          meta:
+            typeof item.stars === 'number'
+              ? `★ ${item.stars}`
+              : unified.provider,
+        });
+      }
+      if (mapped.length > 0) {
+        return {
+          ok: true,
+          query,
+          sources: mergeUniqueSources(mapped),
+        };
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw err;
+    }
+    console.error('[LiveSearch] web-search endpoint fallback error:', err);
   }
 
   return fallbackPublicApiSearch(query, source, limit, params.signal);
@@ -304,25 +474,17 @@ async function fallbackPublicApiSearch(
   for (const src of picked) {
     try {
       if (src === 'github') {
-        const res = await fetch(
-          `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&per_page=${limit}`,
-          { headers: { Accept: 'application/vnd.github+json' }, signal }
-        );
-        if (res.ok) {
-          const json = (await res.json()) as {
-            items?: Array<{ full_name?: string; html_url?: string; description?: string; stargazers_count?: number }>;
-          };
-          for (const item of (json.items || []).slice(0, limit)) {
-            const safeUrl = sanitizeExternalHref(item.html_url);
-            if (!safeUrl || !item.full_name) continue;
-            collected.push({
-              title: item.full_name,
-              url: safeUrl,
-              snippet: item.description || 'GitHub repository',
-              source: 'github',
-              meta: typeof item.stargazers_count === 'number' ? `★ ${item.stargazers_count}` : undefined,
-            });
-          }
+        const items = await fetchDirectGithubRepos(query, limit, signal);
+        for (const item of items.slice(0, limit)) {
+          const safeUrl = sanitizeExternalHref(item.html_url);
+          if (!safeUrl || !item.full_name) continue;
+          collected.push({
+            title: item.full_name,
+            url: safeUrl,
+            snippet: item.description || 'GitHub repository',
+            source: 'github',
+            meta: typeof item.stargazers_count === 'number' ? `★ ${item.stargazers_count}` : undefined,
+          });
         }
       } else if (src === 'wikipedia') {
         const res = await fetch(
@@ -588,29 +750,9 @@ async function directCorsSafeSearchFallback(
     );
 
   if (isGithubQuery) {
-    const cleaned =
-      query
-        .replace(/\b(on\s+)?github\b/gi, ' ')
-        .replace(/\b(best|top|latest|repo|repos|repository|repositories)\b/gi, ' ')
-        .replace(/\s+/g, ' ')
-        .trim() || query;
-    const res = await fetch(
-      `https://api.github.com/search/repositories?q=${encodeURIComponent(cleaned)}&sort=stars&order=desc&per_page=${maxResults}`,
-      { headers: { Accept: 'application/vnd.github+json' }, signal }
-    );
-    if (res.ok) {
-      const json = (await res.json()) as {
-        items?: Array<{
-          name?: string;
-          full_name?: string;
-          html_url?: string;
-          description?: string;
-          stargazers_count?: number;
-          language?: string | null;
-          updated_at?: string;
-        }>;
-      };
-      const results = (json.items || [])
+    const items = await fetchDirectGithubRepos(query, maxResults, signal);
+    if (items.length > 0) {
+      const results = items
         .slice(0, maxResults)
         .map((r) => {
           const safeUrl = sanitizeExternalHref(r.html_url);
@@ -628,7 +770,9 @@ async function directCorsSafeSearchFallback(
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
-      return { ok: true, provider: 'github', results };
+      if (results.length > 0) {
+        return { ok: true, provider: 'github', results };
+      }
     }
   }
 
@@ -657,7 +801,15 @@ async function directCorsSafeSearchFallback(
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
-      return { ok: true, provider: 'wikipedia', results };
+      if (results.length > 0) {
+        return { ok: true, provider: 'wikipedia', results };
+      }
+    } else {
+      const errText = await res.text().catch(() => '');
+      console.error(
+        `[LiveSearch] Wikipedia fallback failed (HTTP ${res.status}):`,
+        errText.slice(0, 300)
+      );
     }
   }
 
@@ -665,8 +817,9 @@ async function directCorsSafeSearchFallback(
 }
 
 /**
- * Calls the unified serverless endpoint (`POST /api/web-search`, falling back to
- * `POST /.netlify/functions/web-search` in Netlify production) with a strict 8s timeout.
+ * Calls the unified serverless endpoint (`/.netlify/functions/web-search` first on
+ * Netlify production, `/api/web-search` first otherwise) with JSON content-type
+ * verification and a strict 8s timeout.
  */
 export async function callWebSearchEndpoint(
   payload: {
@@ -695,7 +848,7 @@ export async function callWebSearchEndpoint(
     controller.abort();
   }, 8000);
 
-  const endpoints = ['/api/web-search', '/.netlify/functions/web-search'];
+  const endpoints = getWebSearchEndpoints();
   let lastError = 'Live web search unavailable.';
 
   try {
@@ -707,24 +860,43 @@ export async function callWebSearchEndpoint(
           body: JSON.stringify(payload),
           signal: controller.signal,
         });
-        if (res.status === 404 || res.status === 405) {
-          lastError = `Endpoint ${ep} not found`;
+        const contentType = res.headers.get('content-type') || '';
+        const jsonResponse = contentType.toLowerCase().includes('application/json');
+
+        if (res.status === 404 || res.status === 405 || !jsonResponse) {
+          const preview = await res.text().catch(() => '');
+          lastError = !jsonResponse
+            ? `Endpoint ${ep} returned non-JSON (${contentType || 'unknown'}, HTTP ${res.status})`
+            : `Endpoint ${ep} not found (HTTP ${res.status})`;
+          console.error(`[LiveSearch] ${lastError}:`, preview.slice(0, 240));
           continue;
         }
-        const json = (await res.json().catch(() => null)) as UnifiedWebSearchResult | null;
+
+        const rawText = await res.text().catch(() => '');
+        let json: UnifiedWebSearchResult | null = null;
+        try {
+          json = rawText ? (JSON.parse(rawText) as UnifiedWebSearchResult) : null;
+        } catch {
+          json = null;
+        }
+
         if (!res.ok || !json) {
+          const msg = json?.error || `Web search request failed (HTTP ${res.status}).`;
+          console.error(`[LiveSearch] ${ep} error (HTTP ${res.status}):`, msg, rawText.slice(0, 240));
           return {
             ok: false,
-            error: json?.error || `Web search request failed (HTTP ${res.status}).`,
+            error: msg,
           };
         }
         return json;
       } catch (err) {
         if (parentSignal?.aborted) throw err;
         if (timedOut) {
+          console.error(`[LiveSearch] ${ep} timed out after 8s.`);
           return { ok: false, error: 'Live web search timed out after 8s.' };
         }
         lastError = err instanceof Error ? err.message : 'Network error';
+        console.error(`[LiveSearch] ${ep} network failure:`, lastError);
       }
     }
 
@@ -736,6 +908,7 @@ export async function callWebSearchEndpoint(
       }
     } catch (err) {
       if (parentSignal?.aborted) throw err;
+      console.error('[LiveSearch] Direct CORS-safe fallback error:', err);
     }
 
     return { ok: false, error: lastError };
