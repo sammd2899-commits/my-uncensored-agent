@@ -288,10 +288,17 @@ async function fallbackPublicApiSearch(
   limit: number,
   signal?: AbortSignal
 ): Promise<LiveSearchResponse> {
+  const isGithubQuery =
+    source === 'github' ||
+    /\b(github|repo|repos|repository|repositories|package|packages|open[- ]source|cve|exploit|poc)\b/i.test(
+      query
+    );
   const picked =
     source === 'auto' || source === 'all'
-      ? (['github', 'huggingface', 'wikipedia'] as const)
-      : ([source] as const);
+      ? (isGithubQuery ? (['github', 'wikipedia'] as const) : (['wikipedia'] as const))
+      : source === 'github'
+        ? (['github'] as const)
+        : (['wikipedia'] as const);
 
   const collected: SearchSource[] = [];
   for (const src of picked) {
@@ -314,26 +321,6 @@ async function fallbackPublicApiSearch(
               snippet: item.description || 'GitHub repository',
               source: 'github',
               meta: typeof item.stargazers_count === 'number' ? `★ ${item.stargazers_count}` : undefined,
-            });
-          }
-        }
-      } else if (src === 'huggingface') {
-        const res = await fetch(
-          `https://huggingface.co/api/models?search=${encodeURIComponent(query)}&sort=downloads&direction=-1&limit=${limit}`,
-          { signal }
-        );
-        if (res.ok) {
-          const items = (await res.json()) as Array<{ id?: string; downloads?: number }>;
-          for (const item of (Array.isArray(items) ? items : []).slice(0, limit)) {
-            if (!item.id) continue;
-            const safeUrl = sanitizeExternalHref(`https://huggingface.co/${item.id}`);
-            if (!safeUrl) continue;
-            collected.push({
-              title: item.id,
-              url: safeUrl,
-              snippet: 'Hugging Face model',
-              source: 'huggingface',
-              meta: typeof item.downloads === 'number' ? `↓ ${item.downloads}` : undefined,
             });
           }
         }
@@ -579,6 +566,105 @@ export interface UnifiedWebSearchResult {
 }
 
 /**
+ * CORS-safe direct browser fallback when both `/api/web-search` and
+ * `/.netlify/functions/web-search` are unreachable (never calls `s.jina.ai`).
+ */
+async function directCorsSafeSearchFallback(
+  payload: {
+    action: 'search' | 'read_url' | 'github';
+    query?: string;
+    maxResults?: number;
+  },
+  signal: AbortSignal
+): Promise<UnifiedWebSearchResult | null> {
+  const query = (payload.query || '').trim();
+  const maxResults = Math.max(1, Math.min(10, Math.floor(payload.maxResults ?? 6)));
+  if (!query || payload.action === 'read_url') return null;
+
+  const isGithubQuery =
+    payload.action === 'github' ||
+    /\b(github|repo|repos|repository|repositories|package|packages|open[- ]source|cve|exploit|poc)\b/i.test(
+      query
+    );
+
+  if (isGithubQuery) {
+    const cleaned =
+      query
+        .replace(/\b(on\s+)?github\b/gi, ' ')
+        .replace(/\b(best|top|latest|repo|repos|repository|repositories)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() || query;
+    const res = await fetch(
+      `https://api.github.com/search/repositories?q=${encodeURIComponent(cleaned)}&sort=stars&order=desc&per_page=${maxResults}`,
+      { headers: { Accept: 'application/vnd.github+json' }, signal }
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        items?: Array<{
+          name?: string;
+          full_name?: string;
+          html_url?: string;
+          description?: string;
+          stargazers_count?: number;
+          language?: string | null;
+          updated_at?: string;
+        }>;
+      };
+      const results = (json.items || [])
+        .slice(0, maxResults)
+        .map((r) => {
+          const safeUrl = sanitizeExternalHref(r.html_url);
+          if (!safeUrl || !r.full_name) return null;
+          return {
+            name: r.name || r.full_name,
+            full_name: r.full_name,
+            title: r.full_name,
+            url: safeUrl,
+            description: (r.description || '').trim().slice(0, 320),
+            snippet: (r.description || '').trim().slice(0, 320),
+            stars: typeof r.stargazers_count === 'number' ? r.stargazers_count : 0,
+            language: r.language ?? null,
+            updated_at: r.updated_at || '',
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      return { ok: true, provider: 'github', results };
+    }
+  }
+
+  if (payload.action === 'search') {
+    const cleaned = query.replace(/\bsite:\S+/gi, ' ').replace(/\s+/g, ' ').trim() || query;
+    const res = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleaned)}&srlimit=${maxResults}&format=json&origin=*`,
+      { signal }
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        query?: { search?: Array<{ title?: string; snippet?: string }> };
+      };
+      const results = (json.query?.search || [])
+        .slice(0, maxResults)
+        .map((item) => {
+          if (!item.title) return null;
+          const safeUrl = sanitizeExternalHref(
+            `https://en.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/\s+/g, '_'))}`
+          );
+          if (!safeUrl) return null;
+          return {
+            title: item.title,
+            url: safeUrl,
+            snippet: (item.snippet || '').replace(/<[^>]+>/g, ''),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      return { ok: true, provider: 'wikipedia', results };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Calls the unified serverless endpoint (`POST /api/web-search`, falling back to
  * `POST /.netlify/functions/web-search` in Netlify production) with a strict 8s timeout.
  */
@@ -641,6 +727,17 @@ export async function callWebSearchEndpoint(
         lastError = err instanceof Error ? err.message : 'Network error';
       }
     }
+
+    // Proxy unreachable in browser -> CORS-safe GitHub / Wikipedia fallback (never s.jina.ai)
+    try {
+      const directFallback = await directCorsSafeSearchFallback(payload, controller.signal);
+      if (directFallback) {
+        return directFallback;
+      }
+    } catch (err) {
+      if (parentSignal?.aborted) throw err;
+    }
+
     return { ok: false, error: lastError };
   } finally {
     globalThis.clearTimeout(timer);

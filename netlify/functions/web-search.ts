@@ -37,7 +37,7 @@ export interface GithubIssueResult {
 export interface WebSearchResponsePayload {
   ok: boolean;
   action: WebSearchAction | string;
-  provider?: 'tavily' | 'serper' | 'duckduckgo' | 'jina' | 'reddit_json' | 'github';
+  provider?: 'tavily' | 'serper' | 'duckduckgo' | 'jina' | 'reddit_json' | 'github' | 'wikipedia';
   query?: string;
   url?: string;
   title?: string;
@@ -253,8 +253,48 @@ function truncateCleanly(text: string, maxChars = MAX_READ_CHARS): { content: st
 }
 
 // ---------------------------------------------------------------------------
-// Action: "search" (Tavily -> Serper -> DuckDuckGo HTML -> Jina Search)
+// Action: "search" (Tavily -> Serper -> DuckDuckGo Lite (+ GitHub) -> Jina if keyed -> Wikipedia)
 // ---------------------------------------------------------------------------
+
+function isGithubSearchQuery(query: string): boolean {
+  return /\b(github|repo|repos|repository|repositories|package|packages|open[- ]source|release|issue|issues|cve|exploit|poc|library|sdk)\b/i.test(
+    query
+  );
+}
+
+function dedupeSearchResults(items: SearchResultItem[], maxResults: number): SearchResultItem[] {
+  const seen = new Set<string>();
+  const out: SearchResultItem[] = [];
+  for (const item of items) {
+    const key = item.url.replace(/\/+$/, '').toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+    if (out.length >= maxResults) break;
+  }
+  return out;
+}
+
+export function parseDuckDuckGoLiteHtml(html: string, maxResults: number): SearchResultItem[] {
+  const results: SearchResultItem[] = [];
+  const regex =
+    /<a\b([^>]*\bclass\s*=\s*["'][^"']*\bresult-link\b[^"']*["'][^>]*)>([\s\S]*?)<\/a>([\s\S]*?)(?=<a\b[^>]*\bclass\s*=\s*["'][^"']*\bresult-link\b|$)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(html)) !== null && results.length < maxResults) {
+    const hrefMatch = match[1].match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    if (!hrefMatch) continue;
+    const targetUrl = decodeDdgUrl(hrefMatch[1]);
+    if (!targetUrl) continue;
+    const title = stripTagsAndEntities(match[2], 180);
+    if (!title) continue;
+    const snippetMatch = match[3].match(
+      /<td\b[^>]*\bclass\s*=\s*["'][^"']*\bresult-snippet\b[^"']*["'][^>]*>([\s\S]*?)<\/td>/i
+    );
+    const snippet = snippetMatch ? stripTagsAndEntities(snippetMatch[1], 360) : '';
+    results.push({ title, url: targetUrl, snippet });
+  }
+  return results;
+}
 
 async function searchTavily(query: string, maxResults: number, apiKey: string): Promise<SearchResultItem[]> {
   const res = await fetch('https://api.tavily.com/search', {
@@ -313,44 +353,120 @@ async function searchSerper(query: string, maxResults: number, apiKey: string): 
     .filter((x): x is SearchResultItem => x !== null);
 }
 
-async function searchDuckDuckGo(query: string, maxResults: number): Promise<SearchResultItem[]> {
-  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-  const res = await fetch(url, {
+async function searchDuckDuckGoLite(query: string, maxResults: number): Promise<SearchResultItem[]> {
+  const res = await fetch('https://lite.duckduckgo.com/lite/', {
+    method: 'POST',
     headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
       'User-Agent': BROWSER_USER_AGENT,
-      Accept: 'text/html,application/xhtml+xml',
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       'Accept-Language': 'en-US,en;q=0.9',
     },
+    body: new URLSearchParams({ q: query }).toString(),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`DuckDuckGo HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`DuckDuckGo Lite HTTP ${res.status}`);
   const html = await readTextCapped(res, 700_000);
-
-  const results: SearchResultItem[] = [];
-  const regex =
-    /<a\b([^>]*\bresult__a\b[^>]*)>([\s\S]*?)<\/a>([\s\S]*?)(?=<a\b[^>]*\bresult__a\b|$)/gi;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(html)) !== null && results.length < maxResults) {
-    const hrefMatch = match[1].match(/\bhref\s*=\s*["']([^"']+)["']/i);
-    if (!hrefMatch) continue;
-    const targetUrl = decodeDdgUrl(hrefMatch[1]);
-    if (!targetUrl) continue;
-    const title = stripTagsAndEntities(match[2], 180);
-    if (!title) continue;
-    const snippetMatch = match[3].match(
-      /class\s*=\s*["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div)>/i
-    );
-    const snippet = snippetMatch ? stripTagsAndEntities(snippetMatch[1], 360) : '';
-    results.push({ title, url: targetUrl, snippet });
-  }
-  return results;
+  return parseDuckDuckGoLiteHtml(html, maxResults);
 }
 
-async function searchJina(query: string, maxResults: number): Promise<SearchResultItem[]> {
+async function searchGithubReposForSearch(query: string, maxResults: number): Promise<SearchResultItem[]> {
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': CUSTOM_USER_AGENT,
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  const ghToken = (process.env.GITHUB_TOKEN || '').trim();
+  if (ghToken) {
+    headers.Authorization = `Bearer ${ghToken}`;
+  }
+  const cleaned =
+    query
+      .replace(/\b(on\s+)?github\b/gi, ' ')
+      .replace(/\b(best|top|latest|repo|repos|repository|repositories)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || query.trim();
+
+  const res = await fetch(
+    `https://api.github.com/search/repositories?q=${encodeURIComponent(cleaned)}&sort=stars&order=desc&per_page=${maxResults}`,
+    {
+      headers,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    }
+  );
+  if (!res.ok) return [];
+  const json = (await res.json()) as {
+    items?: Array<{
+      full_name?: string;
+      html_url?: string;
+      description?: string;
+      stargazers_count?: number;
+      language?: string | null;
+    }>;
+  };
+  return (json.items || [])
+    .slice(0, maxResults)
+    .map((r): SearchResultItem | null => {
+      const safe = sanitizeHttpUrl(r.html_url);
+      if (!safe || !r.full_name) return null;
+      const meta = [
+        typeof r.stargazers_count === 'number' ? `★ ${r.stargazers_count}` : '',
+        r.language || '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const desc = (r.description || '').trim();
+      return {
+        title: r.full_name,
+        url: safe,
+        snippet: [meta, desc].filter(Boolean).join(' — ').slice(0, 360),
+      };
+    })
+    .filter((x): x is SearchResultItem => x !== null);
+}
+
+async function searchWikipediaFallback(query: string, maxResults: number): Promise<SearchResultItem[]> {
+  const cleaned = query.replace(/\bsite:\S+/gi, ' ').replace(/\s+/g, ' ').trim() || query.trim();
+  const res = await fetch(
+    `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleaned)}&srlimit=${maxResults}&format=json`,
+    {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': CUSTOM_USER_AGENT,
+      },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    }
+  );
+  if (!res.ok) return [];
+  const json = (await res.json()) as {
+    query?: { search?: Array<{ title?: string; snippet?: string }> };
+  };
+  return (json.query?.search || [])
+    .slice(0, maxResults)
+    .map((item): SearchResultItem | null => {
+      if (!item.title) return null;
+      const safe = sanitizeHttpUrl(
+        `https://en.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/\s+/g, '_'))}`
+      );
+      if (!safe) return null;
+      return {
+        title: item.title,
+        url: safe,
+        snippet: stripTagsAndEntities(item.snippet || '', 360),
+      };
+    })
+    .filter((x): x is SearchResultItem => x !== null);
+}
+
+async function searchJina(query: string, maxResults: number, apiKey: string): Promise<SearchResultItem[]> {
+  if (!apiKey) {
+    throw new Error('JINA_API_KEY is not configured.');
+  }
   const url = `https://s.jina.ai/${encodeURIComponent(query)}`;
   const res = await fetch(url, {
     headers: {
       Accept: 'application/json',
+      Authorization: `Bearer ${apiKey}`,
       'User-Agent': CUSTOM_USER_AGENT,
     },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -379,44 +495,91 @@ async function executeSearch(
 ): Promise<{ status: number; body: WebSearchResponsePayload }> {
   const tavilyKey = (process.env.TAVILY_API_KEY || '').trim();
   const serperKey = (process.env.SERPER_API_KEY || '').trim();
+  const jinaKey = (process.env.JINA_API_KEY || '').trim();
+  const wantsGithub = isGithubSearchQuery(query);
 
   if (tavilyKey) {
     try {
       const results = await searchTavily(query, maxResults, tavilyKey);
-      return { status: 200, body: { ok: true, action: 'search', provider: 'tavily', query, results } };
+      if (results.length > 0) {
+        return { status: 200, body: { ok: true, action: 'search', provider: 'tavily', query, results } };
+      }
     } catch {
-      // Fall through to zero-key fallbacks
+      // Fall through to next provider
     }
   } else if (serperKey) {
     try {
       const results = await searchSerper(query, maxResults, serperKey);
-      return { status: 200, body: { ok: true, action: 'search', provider: 'serper', query, results } };
+      if (results.length > 0) {
+        return { status: 200, body: { ok: true, action: 'search', provider: 'serper', query, results } };
+      }
     } catch {
       // Fall through to zero-key fallbacks
     }
   }
 
-  // Free Zero-Key Fallback #1: DuckDuckGo
+  // Free Zero-Key Fallback: DuckDuckGo Lite (+ GitHub Search API for GitHub queries)
+  let ddgError: string | undefined;
+  const [ddgOutcome, ghOutcome] = await Promise.allSettled([
+    searchDuckDuckGoLite(query, maxResults),
+    wantsGithub ? searchGithubReposForSearch(query, Math.min(4, maxResults)) : Promise.resolve([]),
+  ]);
+
+  const ddgResults = ddgOutcome.status === 'fulfilled' ? ddgOutcome.value : [];
+  if (ddgOutcome.status === 'rejected') {
+    ddgError = ddgOutcome.reason instanceof Error ? ddgOutcome.reason.message : 'DuckDuckGo Lite failed.';
+  }
+  const ghResults = ghOutcome.status === 'fulfilled' ? ghOutcome.value : [];
+  const combined = dedupeSearchResults([...ghResults, ...ddgResults], maxResults);
+
+  if (combined.length > 0) {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: 'search',
+        provider: ddgResults.length > 0 ? 'duckduckgo' : 'github',
+        query,
+        results: combined,
+      },
+    };
+  }
+
+  // Optional Jina Search ONLY when JINA_API_KEY is explicitly configured
+  if (jinaKey) {
+    try {
+      const jinaResults = await searchJina(query, maxResults, jinaKey);
+      if (jinaResults.length > 0) {
+        return {
+          status: 200,
+          body: { ok: true, action: 'search', provider: 'jina', query, results: jinaResults },
+        };
+      }
+    } catch (err) {
+      ddgError = err instanceof Error ? err.message : ddgError;
+    }
+  }
+
+  // Zero-key Wikipedia fallback if DuckDuckGo Lite is rate-limited/blocked on cloud IPs
   try {
-    const ddgResults = await searchDuckDuckGo(query, maxResults);
-    if (ddgResults.length > 0) {
+    const wikiResults = await searchWikipediaFallback(query, maxResults);
+    if (wikiResults.length > 0) {
       return {
         status: 200,
-        body: { ok: true, action: 'search', provider: 'duckduckgo', query, results: ddgResults },
+        body: {
+          ok: true,
+          action: 'search',
+          provider: 'wikipedia',
+          query,
+          results: wikiResults,
+        },
       };
     }
   } catch {
-    // Fall through to Jina Search
+    // Fall through to 502 error if every zero-key provider failed
   }
 
-  // Free Zero-Key Fallback #2: Jina Search
-  try {
-    const jinaResults = await searchJina(query, maxResults);
-    return {
-      status: 200,
-      body: { ok: true, action: 'search', provider: 'jina', query, results: jinaResults },
-    };
-  } catch (err) {
+  if (ddgError) {
     return {
       status: 502,
       body: {
@@ -424,10 +587,21 @@ async function executeSearch(
         action: 'search',
         query,
         results: [],
-        error: err instanceof Error ? err.message : 'All search providers failed.',
+        error: ddgError,
       },
     };
   }
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      action: 'search',
+      provider: 'duckduckgo',
+      query,
+      results: [],
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -512,12 +686,17 @@ async function executeReadUrl(
 
   // Primary: Jina Reader (clean Markdown)
   try {
+    const jinaHeaders: Record<string, string> = {
+      'X-Return-Format': 'markdown',
+      Accept: 'text/markdown, text/plain;q=0.9',
+      'User-Agent': CUSTOM_USER_AGENT,
+    };
+    const jinaKey = (process.env.JINA_API_KEY || '').trim();
+    if (jinaKey) {
+      jinaHeaders.Authorization = `Bearer ${jinaKey}`;
+    }
     const jinaRes = await fetch(`https://r.jina.ai/${targetUrl}`, {
-      headers: {
-        'X-Return-Format': 'markdown',
-        Accept: 'text/markdown, text/plain;q=0.9',
-        'User-Agent': CUSTOM_USER_AGENT,
-      },
+      headers: jinaHeaders,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
 

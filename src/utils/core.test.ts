@@ -1755,8 +1755,31 @@ test('live search utilities enforce SSRF safety, smart source routing, HTML clea
   assert.equal(redditIntent.wantsRedditSite, true);
   assert.equal(redditIntent.searchQuery.startsWith('site:reddit.com '), true);
   assert.equal(redditIntent.statusLabel, 'Searching the web...');
+
+  // DuckDuckGo Lite HTML parser extracts a.result-link and td.result-snippet cleanly
+  const { parseDuckDuckGoLiteHtml, handleWebSearchAction } = await import(
+    '../../netlify/functions/web-search'
+  );
+  const sampleDdgLiteHtml = `
+    <table>
+      <tr><td>1. <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgithub.com%2Fggml-org%2Fllama.cpp" class='result-link'>ggml-org/llama.cpp</a></td></tr>
+      <tr><td class='result-snippet'>LLM inference in C/C++ with &amp; GPU acceleration.</td></tr>
+      <tr><td>2. <a href="https://en.wikipedia.org/wiki/Large_language_model" class="result-link">Large language model - Wikipedia</a></td></tr>
+      <tr><td class="result-snippet">A large language model (LLM) is a language model trained on vast text.</td></tr>
+    </table>
+  `;
+  const ddgParsed = parseDuckDuckGoLiteHtml(sampleDdgLiteHtml, 6);
+  assert.equal(ddgParsed.length, 2);
+  assert.equal(ddgParsed[0].url, 'https://github.com/ggml-org/llama.cpp');
+  assert.equal(ddgParsed[0].title, 'ggml-org/llama.cpp');
+  assert.ok(ddgParsed[0].snippet.includes('C/C++ with & GPU acceleration'));
+  assert.equal(ddgParsed[1].url, 'https://en.wikipedia.org/wiki/Large_language_model');
+
+  // Serverless handler rejects private SSRF URLs cleanly
+  const ssrfRes = await handleWebSearchAction({
+    action: 'read_url',
+    url: 'http://127.0.0.1:8080/secret',
+  });
+  assert.equal(ssrfRes.status, 400);
+  assert.equal(ssrfRes.body.ok, false);
 });
-
-
-
-
