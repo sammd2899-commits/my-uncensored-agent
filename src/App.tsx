@@ -69,6 +69,7 @@ import {
   migrateEndpoints,
   normalizeAgentSettings,
   purgeLegacyGlobalStorageKeys,
+  repairPrimaryEndpoint,
   resolveChatSampling,
   saveActiveChatId,
   saveActivePersonaId,
@@ -608,12 +609,20 @@ export default function App() {
       const preservedMerge = mergePreservingSavedUrls(rawEnsuredEndpoints);
       const ensuredEndpoints = preservedMerge.endpoints;
       setEndpoints(ensuredEndpoints);
-      if (epMigration.removedIds.length > 0) {
-        for (const removedId of epMigration.removedIds) {
-          void deleteEndpointFromSupabase(supabaseConfig, authUser.id, removedId).catch(() => {});
+      const didRepairOrAdd =
+        epMigration.changed ||
+        rawEnsuredEndpoints.length !== epMigration.endpoints.length ||
+        preservedMerge.preservedAny;
+      if (didRepairOrAdd) {
+        saveEndpoints(ensuredEndpoints, authUser.id);
+      }
+      const obsoleteIds = [...epMigration.removedIds, ...epMigration.replacedIds];
+      if (obsoleteIds.length > 0) {
+        for (const obsoleteId of obsoleteIds) {
+          void deleteEndpointFromSupabase(supabaseConfig, authUser.id, obsoleteId).catch(() => {});
         }
       }
-      if (epMigration.changed || preservedMerge.preservedAny) {
+      if (didRepairOrAdd) {
         void pushEndpointsToSupabase(supabaseConfig, authUser.id, ensuredEndpoints).catch(() => {});
       }
       const preferred =
@@ -1154,20 +1163,22 @@ export default function App() {
     }
 
     const existingPrimary = endpoints.find((ep) => isPrimaryQwenEndpoint(ep));
-    if (existingPrimary) {
-      setSelectedEndpointId(existingPrimary.id);
-      if (existingPrimary.defaultModel) setSelectedModelId(existingPrimary.defaultModel);
-      addToast('info', 'Default model (Qwen4 35B Heretic v3) is already in your endpoints.');
-      return;
-    }
-
-    const hasOtherDefault = endpoints.some((ep) => ep.useForNewChats);
-    const primaryToRestore = createPrimaryQwenEndpoint(!hasOtherDefault);
+    const targetPrimary = existingPrimary
+      ? repairPrimaryEndpoint(existingPrimary, { forceResetDiscovered: true })
+      : createPrimaryQwenEndpoint(true);
 
     setEndpoints((prev) => {
-      const next = prev.some((ep) => isPrimaryQwenEndpoint(ep))
-        ? prev
-        : [primaryToRestore, ...prev];
+      const hasExisting = prev.some((ep) => isPrimaryQwenEndpoint(ep));
+      const next = hasExisting
+        ? prev.map((ep) =>
+            isPrimaryQwenEndpoint(ep)
+              ? repairPrimaryEndpoint(ep, { forceResetDiscovered: true })
+              : { ...ep, useForNewChats: false }
+          )
+        : [
+            targetPrimary,
+            ...prev.map((ep) => ({ ...ep, useForNewChats: false })),
+          ];
       if (!sharedChatId && (!supabaseEnabled || activeUserId)) {
         saveEndpoints(next, activeUserId);
       }
@@ -1177,11 +1188,14 @@ export default function App() {
       return next;
     });
 
-    if (!selectedEndpointId || !hasOtherDefault) {
-      setSelectedEndpointId(primaryToRestore.id);
-      setSelectedModelId(primaryToRestore.defaultModel);
-    }
-    addToast('success', `Restored ${primaryToRestore.name}.`);
+    setSelectedEndpointId(targetPrimary.id);
+    setSelectedModelId(targetPrimary.defaultModel);
+    addToast(
+      'success',
+      existingPrimary
+        ? `Reset ${targetPrimary.name} to default settings.`
+        : `Restored ${targetPrimary.name}.`
+    );
   };
 
   const markEndpointStatus = useCallback(

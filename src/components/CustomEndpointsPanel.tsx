@@ -1041,14 +1041,7 @@ export function CustomEndpointsPanel({
         <button
           type="button"
           onClick={() => {
-            if (!hasAllDefaultModels) {
-              pendingSelectPrimaryRef.current = true;
-            } else {
-              const existingPrimary = endpoints.find((ep) => isPrimaryQwenEndpoint(ep));
-              if (existingPrimary) {
-                handleSelectForEdit(existingPrimary, false);
-              }
-            }
+            pendingSelectPrimaryRef.current = true;
             onRestoreDefaultModels();
           }}
           className="h-9 px-3.5 rounded-xl bg-transparent hover:bg-[#E9EEF6] dark:hover:bg-[#282A2C] border border-[#DDE3EA] dark:border-[#333537] text-[0.875rem] font-medium text-[#5F6368] dark:text-[#9AA0A6] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"

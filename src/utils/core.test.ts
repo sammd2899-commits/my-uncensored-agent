@@ -1006,7 +1006,7 @@ test('self-learn memory engine distills facts, resolves contradictions, budgets 
   assert.equal(reconciled.nextMemories.some((m) => m.id === 'mem-disabled'), true);
 });
 
-test('localStorage migration upgrades legacy Qwen models to Qwen4 35B Heretic v3 & 32768 while preserving URLs and removing empty image preset', async () => {
+test('localStorage migration upgrades legacy Qwen models and repairs stale image-mode primary endpoints while preserving URLs', async () => {
   const {
     DEFAULT_CONTEXT_WINDOW_STR,
     DEFAULT_MODEL_ID,
@@ -1016,10 +1016,12 @@ test('localStorage migration upgrades legacy Qwen models to Qwen4 35B Heretic v3
     isLegacyQwenModelId,
     migrateChats,
     migrateEndpoints,
+    repairPrimaryEndpoint,
   } = await import('./storage');
 
   const legacyModel = ['hui' + 'hui', 'qwen' + '3.8', ['2', '7b'].join('')].join('-');
   const legacyUnbound = 'qwen4-35b-a3b-unbound';
+  const legacyImagePreset = ['qwen', 'image', '2.1', 'turbo'].join('-');
   const legacyContext = String(48 * 1024);
   const legacyProviderId = ['kaggle', 'qwen', ['2', '7b'].join('')].join('-');
   const legacyEndpointId = `ep-${legacyProviderId}`;
@@ -1046,12 +1048,12 @@ test('localStorage migration upgrades legacy Qwen models to Qwen4 35B Heretic v3
       status: 'connected',
     },
     {
-      id: 'ep-qwen-image-2-1-turbo',
-      name: 'Qwen-Image 2.1 Turbo',
-      providerId: 'qwen-image-2.1-turbo',
+      id: `ep-${legacyImagePreset.replace(/\./g, '-')}`,
+      name: 'Legacy Image Preset',
+      providerId: legacyImagePreset,
       url: '',
       apiMode: 'image-generation',
-      defaultModel: 'qwen-image-2.1-turbo',
+      defaultModel: legacyImagePreset,
       discoveredModels: [],
       contextLength: 'Auto',
       apiKey: 'lm-studio',
@@ -1062,18 +1064,64 @@ test('localStorage migration upgrades legacy Qwen models to Qwen4 35B Heretic v3
   ]);
 
   assert.equal(epRes.changed, true);
-  assert.deepEqual(epRes.removedIds, ['ep-qwen-image-2-1-turbo']);
+  assert.deepEqual(epRes.removedIds, [`ep-${legacyImagePreset.replace(/\./g, '-')}`]);
+  assert.deepEqual(epRes.replacedIds, [legacyEndpointId]);
   assert.equal(epRes.endpoints.length, 1);
   assert.equal(epRes.endpoints[0].id, PRIMARY_QWEN_ENDPOINT_ID);
   assert.equal(epRes.endpoints[0].name, PRIMARY_QWEN_NAME);
   assert.equal(epRes.endpoints[0].providerId, PRIMARY_QWEN_PROVIDER_ID);
+  assert.equal(epRes.endpoints[0].apiMode, 'chat-completions');
   assert.equal(epRes.endpoints[0].defaultModel, DEFAULT_MODEL_ID);
   assert.equal(epRes.endpoints[0].contextLength, DEFAULT_CONTEXT_WINDOW_STR);
   assert.equal(epRes.endpoints[0].url, savedUrl);
   assert.deepEqual(epRes.endpoints[0].discoveredModels, [DEFAULT_MODEL_ID, 'custom-other-model']);
 
-  // Also upgrades previous kaggle-qwen4-35b / qwen4-35b-a3b-unbound / 131072 in place while preserving URL
-  // AND keeps any user-configured image endpoint that has a non-empty URL
+  // Repairs kaggle-qwen4-heretic-v3 corrupted with leftover image-generation fields while preserving saved URL and custom API key
+  const brokenPrimaryRes = migrateEndpoints([
+    {
+      id: PRIMARY_QWEN_ENDPOINT_ID,
+      name: PRIMARY_QWEN_NAME,
+      providerId: PRIMARY_QWEN_PROVIDER_ID,
+      url: savedUrl,
+      apiMode: 'image-generation',
+      defaultModel: legacyImagePreset,
+      discoveredModels: [legacyImagePreset],
+      contextLength: 'Auto',
+      defaultImageSize: '1024x1024',
+      apiKey: 'custom-secret-key',
+      useForNewChats: false,
+      discoverModels: false,
+      isFallback: true,
+      status: 'connected',
+    },
+  ]);
+  assert.equal(brokenPrimaryRes.changed, true);
+  assert.equal(brokenPrimaryRes.endpoints.length, 1);
+  const fixedPrimary = brokenPrimaryRes.endpoints[0];
+  assert.equal(fixedPrimary.id, PRIMARY_QWEN_ENDPOINT_ID);
+  assert.equal(fixedPrimary.name, 'Qwen4 35B Heretic v3');
+  assert.equal(fixedPrimary.providerId, 'kaggle-qwen4-heretic-v3');
+  assert.equal(fixedPrimary.apiMode, 'chat-completions');
+  assert.equal(fixedPrimary.defaultModel, 'qwen4-35b-heretic-v3');
+  assert.deepEqual(fixedPrimary.discoveredModels, ['qwen4-35b-heretic-v3']);
+  assert.equal(fixedPrimary.contextLength, '32768');
+  assert.equal(fixedPrimary.defaultImageSize, undefined);
+  assert.equal(fixedPrimary.apiKey, 'custom-secret-key');
+  assert.equal(fixedPrimary.useForNewChats, true);
+  assert.equal(fixedPrimary.discoverModels, true);
+  assert.equal(fixedPrimary.isFallback, false);
+  assert.equal(fixedPrimary.url, savedUrl);
+
+  // Also repairs even when apiKey was blank and force-restores via repairPrimaryEndpoint
+  const restored = repairPrimaryEndpoint(
+    { ...fixedPrimary, apiKey: '', discoveredModels: ['extra-model'] },
+    { forceResetDiscovered: true }
+  );
+  assert.equal(restored.apiKey, 'lm-studio');
+  assert.deepEqual(restored.discoveredModels, ['qwen4-35b-heretic-v3']);
+  assert.equal(restored.url, savedUrl);
+
+  // Upgrades previous kaggle-qwen4-35b / 131072 in place while keeping custom user-configured image tunnel
   const prevPrimaryRes = migrateEndpoints([
     {
       ...epRes.endpoints[0],
@@ -1085,12 +1133,12 @@ test('localStorage migration upgrades legacy Qwen models to Qwen4 35B Heretic v3
       apiKey: '',
     },
     {
-      id: 'ep-qwen-image-2-1-turbo',
+      id: 'ep-custom-image',
       name: 'My Image Tunnel',
-      providerId: 'qwen-image-2.1-turbo',
+      providerId: 'my-image-tunnel',
       url: 'https://my-img.ngrok-free.app/v1',
       apiMode: 'image-generation',
-      defaultModel: 'qwen-image-2.1-turbo',
+      defaultModel: 'custom-image-model',
       discoveredModels: [],
       contextLength: 'Auto',
       apiKey: 'lm-studio',
@@ -1101,6 +1149,7 @@ test('localStorage migration upgrades legacy Qwen models to Qwen4 35B Heretic v3
   ]);
   assert.equal(prevPrimaryRes.changed, true);
   assert.deepEqual(prevPrimaryRes.removedIds, []);
+  assert.deepEqual(prevPrimaryRes.replacedIds, ['ep-kaggle-qwen4-35b']);
   assert.equal(prevPrimaryRes.endpoints.length, 2);
   assert.equal(prevPrimaryRes.endpoints[0].id, PRIMARY_QWEN_ENDPOINT_ID);
   assert.equal(prevPrimaryRes.endpoints[0].providerId, PRIMARY_QWEN_PROVIDER_ID);

@@ -474,37 +474,45 @@ export const PRIMARY_QWEN_PROVIDER_ID = 'kaggle-qwen4-heretic-v3';
 export const PRIMARY_QWEN_ENDPOINT_ID = 'ep-kaggle-qwen4-heretic-v3';
 
 const LEGACY_QWEN_MODEL_REGEX = /(qwen3\.8|qwen4-35b-a3b-unbound)/i;
+const STALE_PRIMARY_MODEL_REGEX = /(image|qwen3\.8|unbound)/i;
 const LEGACY_PRIMARY_PROVIDER_REGEX = /^(kaggle-qwen-27b|kaggle-qwen4-35b)$/i;
 const LEGACY_PRIMARY_ENDPOINT_ID_REGEX = /^ep-(kaggle-qwen-27b|kaggle-qwen4-35b)$/i;
 const LEGACY_PRIMARY_NAME_REGEX = /^(kaggle qwen 27b|kaggle qwen4 35b|qwen4 35b unbound)$/i;
-const LEGACY_DEFAULT_IMAGE_PROVIDER = 'qwen-image-2.1-turbo';
-const LEGACY_DEFAULT_IMAGE_ENDPOINT_ID = 'ep-qwen-image-2-1-turbo';
 const LEGACY_CONTEXT_NUMS = new Set([48 * 1024, 128 * 1024]);
+const IMAGE_DIM_REGEX = /^\d+x\d+$/i;
 
 export function isLegacyQwenModelId(modelId?: string | null): boolean {
   return Boolean(modelId && LEGACY_QWEN_MODEL_REGEX.test(modelId));
 }
 
-export function isLegacyUntouchedImagePreset(
-  ep: Pick<CustomEndpoint, 'id' | 'providerId' | 'defaultModel' | 'url'> | null | undefined
-): boolean {
-  if (!ep) return false;
-  const isOldImage =
-    ep.providerId === LEGACY_DEFAULT_IMAGE_PROVIDER ||
-    ep.id === LEGACY_DEFAULT_IMAGE_ENDPOINT_ID ||
-    ep.defaultModel === LEGACY_DEFAULT_IMAGE_PROVIDER;
-  return isOldImage && !String(ep.url || '').trim();
+export function isStalePrimaryModelId(modelId?: string | null): boolean {
+  return Boolean(modelId && STALE_PRIMARY_MODEL_REGEX.test(modelId));
 }
 
-export function isPrimaryQwenEndpoint(ep: Pick<CustomEndpoint, 'providerId'> | null | undefined): boolean {
+export function isLegacyUntouchedImagePreset(
+  ep: Pick<CustomEndpoint, 'id' | 'providerId' | 'defaultModel' | 'url' | 'apiMode'> | null | undefined
+): boolean {
+  if (!ep || isPrimaryQwenEndpoint(ep)) return false;
+  const hasUrl = Boolean(String(ep.url || '').trim());
+  return !hasUrl && ep.apiMode === 'image-generation';
+}
+
+export function isPrimaryQwenEndpoint(
+  ep: { providerId?: string | null; id?: string | null; defaultModel?: string | null } | null | undefined
+): boolean {
+  if (!ep) return false;
   return Boolean(
-    ep &&
-      (ep.providerId === PRIMARY_QWEN_PROVIDER_ID ||
-        LEGACY_PRIMARY_PROVIDER_REGEX.test(ep.providerId))
+    ep.providerId === PRIMARY_QWEN_PROVIDER_ID ||
+      ep.id === PRIMARY_QWEN_ENDPOINT_ID ||
+      LEGACY_PRIMARY_PROVIDER_REGEX.test(ep.providerId || '') ||
+      LEGACY_PRIMARY_ENDPOINT_ID_REGEX.test(ep.id || '') ||
+      isLegacyQwenModelId(ep.defaultModel)
   );
 }
 
-export function isBuiltinPresetEndpoint(ep: Pick<CustomEndpoint, 'providerId'> | null | undefined): boolean {
+export function isBuiltinPresetEndpoint(
+  ep: { providerId?: string | null; id?: string | null; defaultModel?: string | null } | null | undefined
+): boolean {
   return isPrimaryQwenEndpoint(ep);
 }
 
@@ -545,6 +553,37 @@ export function createPrimaryQwenEndpoint(useForNewChats = true): CustomEndpoint
   };
 }
 
+export function repairPrimaryEndpoint(
+  ep: CustomEndpoint,
+  options?: { forceResetDiscovered?: boolean }
+): CustomEndpoint {
+  const rawModels = Array.isArray(ep.discoveredModels) ? ep.discoveredModels : [];
+  const cleanedCustomModels = options?.forceResetDiscovered
+    ? []
+    : rawModels.filter((m) => m && m !== DEFAULT_MODEL_ID && !isStalePrimaryModelId(m));
+  const nextDiscoveredModels = Array.from(new Set([DEFAULT_MODEL_ID, ...cleanedCustomModels]));
+  const nextId =
+    !ep.id || LEGACY_PRIMARY_ENDPOINT_ID_REGEX.test(ep.id) ? PRIMARY_QWEN_ENDPOINT_ID : ep.id;
+  const nextApiKey = String(ep.apiKey || '').trim() ? ep.apiKey : DEFAULT_API_KEY;
+  const { defaultImageSize: _removedImageSize, ...rest } = ep;
+
+  return {
+    ...rest,
+    id: nextId,
+    name: PRIMARY_QWEN_NAME,
+    providerId: PRIMARY_QWEN_PROVIDER_ID,
+    url: ep.url,
+    apiMode: 'chat-completions',
+    defaultModel: DEFAULT_MODEL_ID,
+    discoveredModels: nextDiscoveredModels,
+    contextLength: DEFAULT_CONTEXT_WINDOW_STR,
+    apiKey: nextApiKey,
+    useForNewChats: true,
+    discoverModels: true,
+    isFallback: false,
+  };
+}
+
 export function createDefaultEndpoints(): CustomEndpoint[] {
   return [createPrimaryQwenEndpoint(true)];
 }
@@ -553,9 +592,11 @@ export function migrateEndpoints(endpoints: CustomEndpoint[]): {
   endpoints: CustomEndpoint[];
   changed: boolean;
   removedIds: string[];
+  replacedIds: string[];
 } {
   let changed = false;
   const removedIds: string[] = [];
+  const replacedIds: string[] = [];
   const filtered = endpoints.filter((ep) => {
     if (isLegacyUntouchedImagePreset(ep)) {
       changed = true;
@@ -566,69 +607,82 @@ export function migrateEndpoints(endpoints: CustomEndpoint[]): {
   });
 
   const migrated = filtered.map((ep) => {
-    let next = ep;
-    const isLegacyPrimary =
-      LEGACY_PRIMARY_PROVIDER_REGEX.test(ep.providerId || '') ||
-      LEGACY_PRIMARY_ENDPOINT_ID_REGEX.test(ep.id || '') ||
-      isLegacyQwenModelId(ep.defaultModel);
-    const isPrimary = isLegacyPrimary || ep.providerId === PRIMARY_QWEN_PROVIDER_ID;
-
-    const nextDefaultModel = isLegacyQwenModelId(ep.defaultModel)
-      ? DEFAULT_MODEL_ID
-      : ep.defaultModel;
+    if (!isPrimaryQwenEndpoint(ep)) {
+      const rawModels = Array.isArray(ep.discoveredModels) ? ep.discoveredModels : [];
+      const nextDefaultModel = isLegacyQwenModelId(ep.defaultModel)
+        ? DEFAULT_MODEL_ID
+        : ep.defaultModel;
+      const nextModels = Array.from(
+        new Set(rawModels.map((m) => (isLegacyQwenModelId(m) ? DEFAULT_MODEL_ID : m)))
+      );
+      const numericCtx = Number(String(ep.contextLength || '').trim());
+      const nextCtx = numericCtx === 48 * 1024 ? DEFAULT_CONTEXT_WINDOW_STR : ep.contextLength;
+      if (
+        nextDefaultModel !== ep.defaultModel ||
+        nextCtx !== ep.contextLength ||
+        nextModels.length !== rawModels.length ||
+        nextModels.some((m, i) => m !== rawModels[i])
+      ) {
+        changed = true;
+        return {
+          ...ep,
+          defaultModel: nextDefaultModel,
+          discoveredModels: nextModels,
+          contextLength: nextCtx,
+        };
+      }
+      return ep;
+    }
 
     const rawModels = Array.isArray(ep.discoveredModels) ? ep.discoveredModels : [];
-    const mappedModels = rawModels.map((m) => (isLegacyQwenModelId(m) ? DEFAULT_MODEL_ID : m));
-    const nextDiscoveredModels = Array.from(new Set(mappedModels));
+    const trimmedCtx = String(ep.contextLength || '').trim();
+    const numericCtx = Number(trimmedCtx);
 
-    const numericCtx = Number(String(ep.contextLength || '').trim());
-    const nextContextLength =
-      isPrimary && LEGACY_CONTEXT_NUMS.has(numericCtx)
-        ? DEFAULT_CONTEXT_WINDOW_STR
-        : LEGACY_CONTEXT_NUMS.has(numericCtx) && numericCtx === 48 * 1024
-          ? DEFAULT_CONTEXT_WINDOW_STR
-          : ep.contextLength;
-
-    const nextProviderId = isLegacyPrimary ? PRIMARY_QWEN_PROVIDER_ID : ep.providerId;
-    const nextId =
+    const hasLegacyIdentity =
+      LEGACY_PRIMARY_PROVIDER_REGEX.test(ep.providerId || '') ||
       LEGACY_PRIMARY_ENDPOINT_ID_REGEX.test(ep.id || '') ||
-      (isLegacyPrimary && ep.id === PRIMARY_QWEN_ENDPOINT_ID)
-        ? PRIMARY_QWEN_ENDPOINT_ID
-        : ep.id;
-    const nextName =
-      isPrimary && (LEGACY_PRIMARY_NAME_REGEX.test((ep.name || '').trim()) || isLegacyPrimary)
-        ? PRIMARY_QWEN_NAME
-        : ep.name;
-    const nextApiKey = isPrimary && !ep.apiKey ? DEFAULT_API_KEY : ep.apiKey;
+      LEGACY_PRIMARY_NAME_REGEX.test((ep.name || '').trim()) ||
+      !String(ep.name || '').trim() ||
+      /image/i.test(ep.name || '');
 
-    if (
-      nextDefaultModel !== ep.defaultModel ||
-      nextContextLength !== ep.contextLength ||
-      nextProviderId !== ep.providerId ||
-      nextId !== ep.id ||
-      nextName !== ep.name ||
-      nextApiKey !== ep.apiKey ||
-      nextDiscoveredModels.length !== rawModels.length ||
-      nextDiscoveredModels.some((m, idx) => m !== rawModels[idx])
-    ) {
+    const hasStaleImageOrModel =
+      ep.apiMode === 'image-generation' ||
+      ep.defaultImageSize !== undefined ||
+      isStalePrimaryModelId(ep.defaultModel) ||
+      !String(ep.defaultModel || '').trim() ||
+      !rawModels.includes(DEFAULT_MODEL_ID) ||
+      rawModels.some((m) => isStalePrimaryModelId(m));
+
+    const hasStaleContext =
+      !trimmedCtx ||
+      trimmedCtx.toLowerCase() === 'auto' ||
+      IMAGE_DIM_REGEX.test(trimmedCtx) ||
+      LEGACY_CONTEXT_NUMS.has(numericCtx);
+
+    const missingApiKey = !String(ep.apiKey || '').trim();
+
+    if (hasLegacyIdentity || hasStaleImageOrModel || hasStaleContext || missingApiKey) {
       changed = true;
-      next = {
-        ...ep,
-        id: nextId,
-        name: nextName,
-        providerId: nextProviderId,
-        // Always preserve any non-empty saved URL verbatim
-        url: ep.url,
-        defaultModel: nextDefaultModel,
-        discoveredModels: nextDiscoveredModels,
-        contextLength: nextContextLength,
-        apiKey: nextApiKey,
-      };
+      const repaired = repairPrimaryEndpoint(ep);
+      if (ep.id && repaired.id !== ep.id) {
+        replacedIds.push(ep.id);
+      }
+      // Preserve intentional user-customized useForNewChats=false ONLY if there was no stale image/legacy corruption
+      if (!hasStaleImageOrModel && !hasLegacyIdentity) {
+        return {
+          ...repaired,
+          useForNewChats: ep.useForNewChats,
+          discoverModels: ep.discoverModels,
+          isFallback: Boolean(ep.isFallback),
+        };
+      }
+      return repaired;
     }
-    return next;
+
+    return ep;
   });
 
-  return { endpoints: migrated, changed, removedIds };
+  return { endpoints: migrated, changed, removedIds, replacedIds };
 }
 
 export function migrateChats(chats: ChatSession[]): {
